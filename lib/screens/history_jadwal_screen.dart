@@ -46,13 +46,10 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
     });
   }
 
-  @override
-  void didUpdateWidget(covariant HistoryJadwalScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.jadwalSaatIni != widget.jadwalSaatIni) {
-      setState(() => _slotLokal = _hanyaAktif(widget.jadwalSaatIni));
-    }
-  }
+  // NOTE: didUpdateWidget sengaja dihapus — _slotLokal adalah source of truth
+  // selama user di tab jadwal. MQTT data stale ga boleh timpa perubahan lokal.
+  // Saat user pindah tab dan balik, widget di IndexedStack tetap hidup, jadi
+  // _slotLokal persist. Kalo ESP reset, user refresh manual lewat reload.
 
   List<JadwalSlot> _hanyaAktif(List<JadwalSlot> src) {
     return src

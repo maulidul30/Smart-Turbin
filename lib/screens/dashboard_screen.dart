@@ -35,7 +35,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   MetrikGrafik _metrik = MetrikGrafik.teganganMasuk;
   final List<double> _bufferGrafik = [];
-  static const int _maxBufferPoint = 60; // ~2 menit data (interval 2 detik)
+  static const int _maxBufferPoint = 60;
+
+  /// Perintah relay yg dikirim tapi belum dikonfirmasi ESP.
+  /// null = tidak ada pending. Cegah data MQTT stale timpa balik.
+  /// Simpan expected relayOn + relayMode biar konfirmasi akurat.
+  ({bool on, String mode})? _pendingRelay;
+
+  /// Flag: jadwal baru dikirim via MQTT, tunggu konfirmasi ESP.
+  bool _pendingJadwal = false;
 
   @override
   void initState() {
@@ -46,17 +54,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _mqtt.espStatusStream.listen((status) {
       if (mounted) setState(() => _espOnline = status);
     });
-    _mqtt.dataStream.listen((data) {
-      if (!mounted) return;
-      setState(() {
-        _data = data;
-        _bufferGrafik.add(_nilaiUntukMetrik(data, _metrik));
-        if (_bufferGrafik.length > _maxBufferPoint) {
-          _bufferGrafik.removeAt(0);
-        }
-      });
-    });
+    _mqtt.dataStream.listen(_onData);
     _mqtt.connect();
+  }
+
+  void _onData(TurbinData data) {
+    if (!mounted) return;
+    setState(() {
+      if (_pendingRelay != null || _pendingJadwal) {
+        bool relayConfirmed = false;
+        if (_pendingRelay != null) {
+          final match = _pendingRelay!.mode == 'AUTO'
+              ? data.relayMode == 'AUTO'
+              : data.relayOn == _pendingRelay!.on &&
+                  data.relayMode == _pendingRelay!.mode;
+          if (match) {
+            _pendingRelay = null;
+            relayConfirmed = true;
+          }
+        }
+        if (_pendingJadwal) {
+          if (data.jadwal.isNotEmpty) {
+            _pendingJadwal = false;
+            // Jadwal confirmed — pake data ESP langsung
+            _data = data;
+            return;
+          }
+        }
+
+        if (relayConfirmed) {
+          // Relay confirmed by ESP — langsung pake data ESP biar ga bounce
+          _data = data;
+        } else {
+          _data = _data.copyWith(
+            dayaMasuk: data.dayaMasuk,
+            dayaKeluar: data.dayaKeluar,
+            teganganBaterai: data.teganganBaterai,
+            persenBaterai: data.persenBaterai,
+            statusBaterai: data.statusBaterai,
+            anginS1: data.anginS1,
+            anginS2: data.anginS2,
+            anginS3: data.anginS3,
+          );
+        }
+      } else {
+        _data = data;
+      }
+      _bufferGrafik.add(_nilaiUntukMetrik(data, _metrik));
+      if (_bufferGrafik.length > _maxBufferPoint) {
+        _bufferGrafik.removeAt(0);
+      }
+    });
   }
 
   double _nilaiUntukMetrik(TurbinData d, MetrikGrafik m) {
@@ -85,8 +133,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _gantiMetrik(MetrikGrafik m) {
-    // Buffer grafik direset karena riwayat lama tidak relevan untuk metrik baru
-    // (app hanya menyimpan buffer realtime di memory, bukan histori per-metrik).
     setState(() {
       _metrik = m;
       _bufferGrafik.clear();
@@ -97,10 +143,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       if (perintah == 'ON') {
         _data = _data.copyWith(relayOn: true, relayMode: 'MANUAL_ON');
+        _pendingRelay = (on: true, mode: 'MANUAL_ON');
       } else if (perintah == 'OFF') {
         _data = _data.copyWith(relayOn: false, relayMode: 'MANUAL_OFF');
+        _pendingRelay = (on: false, mode: 'MANUAL_OFF');
       } else if (perintah == 'AUTO') {
         _data = _data.copyWith(relayMode: 'AUTO', relayOn: false);
+        // AUTO: ga tau relayOn jadinya apa (tergantung jadwal ESP).
+        // Pending cuma cocokkan mode, relayOn bebas.
+        _pendingRelay = (on: false, mode: 'AUTO');
       }
     });
     _mqtt.setRelay(perintah);
@@ -126,7 +177,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               isDark: widget.isDark,
               onToggleTheme: widget.onToggleTheme,
               jadwalSaatIni: _data.jadwal,
-              onSimpanJadwal: (slots) => _mqtt.setJadwal(slots),
+              onSimpanJadwal: (slots) {
+                _pendingJadwal = true;
+                _mqtt.setJadwal(slots);
+              },
             ),
           ],
         ),
