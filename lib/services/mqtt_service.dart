@@ -62,7 +62,7 @@ class MqttService {
     _mqttStatusController.add(true);
 
     _client.subscribe(_topicData, MqttQos.atLeastOnce);
-    _client.subscribe('turbin/status', MqttQos.atLeastOnce);
+    _client.subscribe(_topicStatus, MqttQos.atLeastOnce);
 
     _client.updates?.listen((List<MqttReceivedMessage<MqttMessage>> messages) {
       for (var message in messages) {

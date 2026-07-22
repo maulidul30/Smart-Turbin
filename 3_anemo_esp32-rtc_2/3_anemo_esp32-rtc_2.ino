@@ -118,7 +118,7 @@ float teganganKeluar = 0, arusKeluar = 0, dayaKeluar = 0;
 
 // ================= BATERAI =================
 float teganganBaterai = 0;
-int   persenBaterai = 0;
+float persenBaterai = 0;  // float biar precision interpolasi ga hilang
 String statusBaterai = "TIDAK DIKETAHUI";
 bool batteryProtect = false;      // proteksi baterai rendah
 bool overloadProtect = false;     // proteksi overload arus
@@ -362,9 +362,9 @@ void setup() {
 
   // ---- MQTT ----
   // PENTING: default buffer PubSubClient hanya 256 byte. Payload JSON gabungan
-  // kita (angin+daya+baterai+relay) bisa >300 byte, sehingga TANPA baris di
+  // kita (angin+daya+baterai+relay+10 jadwal) bisa >1500 byte, sehingga TANPA baris di
   // bawah ini publish() akan gagal diam-diam (return false) tanpa error jelas.
-  mqtt.setBufferSize(1024);
+  mqtt.setBufferSize(2048);
   mqtt.setServer(MQTT_SERVER, MQTT_PORT);
   mqtt.setCallback(mqttCallback);
 
@@ -458,7 +458,7 @@ void loop() {
 
     publishDataGabungan();
 
-    Serial.printf("Masuk  -> V:%.2f I:%.3f P:%.2f | Keluar -> V:%.2f I:%.3f P:%.2f | Baterai: %.2fV (%d%%, %s)\n",
+    Serial.printf("Masuk  -> V:%.2f I:%.3f P:%.2f | Keluar -> V:%.2f I:%.3f P:%.2f | Baterai: %.2fV (%.1f%%, %s)\n",
                   teganganMasuk, arusMasuk, dayaMasuk,
                   teganganKeluar, arusKeluar, dayaKeluar,
                   teganganBaterai, persenBaterai, statusBaterai.c_str());
@@ -524,6 +524,7 @@ void bacaSensorDaya() {
     arusKeluar     = 2.1;//ina226Keluar.getCurrent();
   }
 
+  if (x > 100) x = 0; // loop simulasi, reset biar ga overflow
   x++;
   teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
   arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
@@ -923,10 +924,15 @@ void publishDataGabungan() {
     slot["aktif"] = jadwal[i].aktif;
   }
 
-  char buf[900];
+  // buf harus muat 2x doc size — doc 2048, jadwal 10 slot bisa ~1600 chars
+  char buf[2048];
   size_t len = serializeJson(doc, buf, sizeof(buf));
 
   String topik = String(TOPIK_DASAR) + "data";
+  if (len >= sizeof(buf)) {
+    Serial.println("ERROR: JSON payload melebihi buf size, data korup!");
+    return;
+  }
   if (!mqtt.publish(topik.c_str(), (const uint8_t*)buf, len, true)) { // retained
     Serial.println("WARNING: publish turbin/data gagal (cek MQTT buffer size / koneksi).");
   }

@@ -325,7 +325,15 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                if (!snapshot.hasData)
+                if (snapshot.hasError)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: Text('Gagal memuat riwayat: ${snapshot.error}',
+                          style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                    ),
+                  )
+                else if (!snapshot.hasData)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Center(

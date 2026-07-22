@@ -18,8 +18,8 @@ class BatteryGauge extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final textColor = dark ? AppColors.textPrimary : AppColors.textPrimaryLight;
     final trackColor = dark
-        ? Colors.white.withOpacity(0.06)
-        : Colors.black.withOpacity(0.08);
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.08);
 
     return SizedBox(
       width: size,

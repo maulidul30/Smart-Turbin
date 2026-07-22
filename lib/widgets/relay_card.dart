@@ -79,7 +79,7 @@ class RelayCard extends StatelessWidget {
     final titleColor = dark ? AppColors.textPrimary : AppColors.textPrimaryLight;
     final subtitleColor = dark ? AppColors.textSecondary : AppColors.textSecondaryLight;
     final dividerColor =
-        dark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.06);
+        dark ? Colors.white.withValues(alpha:0.06) : Colors.black.withValues(alpha:0.06);
 
     return Card(
       child: Opacity(
@@ -98,7 +98,7 @@ class RelayCard extends StatelessWidget {
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: AppColors.danger.withOpacity(0.15),
+                      color: AppColors.danger.withValues(alpha:0.15),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
@@ -127,7 +127,7 @@ class RelayCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: AppColors.accentGreen.withOpacity(0.12),
+                            color: AppColors.accentGreen.withValues(alpha:0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(Icons.power_settings_new,
@@ -146,7 +146,7 @@ class RelayCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: (relayOn ? AppColors.accentGreen : AppColors.danger)
-                            .withOpacity(0.15),
+                            .withValues(alpha:0.15),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(

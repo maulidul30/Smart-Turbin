@@ -39,8 +39,8 @@ class MonitoringChart extends StatelessWidget {
     final txtSec = dark ? AppColors.textSecondary : AppColors.textSecondaryLight;
     final dropdownBg = dark ? AppColors.cardDarkAlt : const Color(0xFFEDF2F7);
     final gridColor = dark
-        ? Colors.white.withOpacity(0.06)
-        : Colors.black.withOpacity(0.06);
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.06);
 
     final spots = <FlSpot>[
       for (int i = 0; i < dataPoints.length; i++) FlSpot(i.toDouble(), dataPoints[i]),
@@ -60,7 +60,7 @@ class MonitoringChart extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.accentGreen.withOpacity(0.12),
+                    color: AppColors.accentGreen.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Icon(Icons.show_chart, color: AppColors.accentGreen, size: 20),
@@ -147,7 +147,7 @@ class MonitoringChart extends StatelessWidget {
                             dotData: const FlDotData(show: false),
                             belowBarData: BarAreaData(
                               show: true,
-                              color: AppColors.accentGreen.withOpacity(0.12),
+                              color: AppColors.accentGreen.withValues(alpha: 0.12),
                             ),
                           ),
                         ],
