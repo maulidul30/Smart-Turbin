@@ -37,6 +37,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final List<double> _bufferGrafik = [];
   static const int _maxBufferPoint = 60;
 
+  // Proteksi baterai rendah
+  bool get _batteryProtect => _data.batteryProtect;
+  // Proteksi overload
+  bool get _overloadProtect => _data.overloadProtect;
+  bool _alertShown = false;
+
+  // Sentinel: cegah setRelay('OFF') berulang saat proteksi aktif
+  bool _protectRelaySent = false;
+
   /// Perintah relay yg dikirim tapi belum dikonfirmasi ESP.
   /// null = tidak ada pending. Cegah data MQTT stale timpa balik.
   /// Simpan expected relayOn + relayMode biar konfirmasi akurat.
@@ -61,6 +70,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _onData(TurbinData data) {
     if (!mounted) return;
     setState(() {
+      // Proteksi: baterai rendah → kirim OFF ke ESP + alert
+      if (data.batteryProtect && !_protectRelaySent) {
+        _protectRelaySent = true;
+        if (data.relayOn) _mqtt.setRelay('OFF');
+      }
+      // Proteksi: overload → kirim OFF ke ESP + alert
+      if (data.overloadProtect && !_protectRelaySent) {
+        _protectRelaySent = true;
+        if (data.relayOn) _mqtt.setRelay('OFF');
+      }
+      // Reset sentinel saat proteksi pulih
+      if (!data.batteryProtect && !data.overloadProtect) {
+        _protectRelaySent = false;
+      }
+
       if (_pendingRelay != null || _pendingJadwal) {
         bool relayConfirmed = false;
         if (_pendingRelay != null) {
@@ -92,6 +116,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             teganganBaterai: data.teganganBaterai,
             persenBaterai: data.persenBaterai,
             statusBaterai: data.statusBaterai,
+            batteryProtect: data.batteryProtect,
+            overloadProtect: data.overloadProtect,
             anginS1: data.anginS1,
             anginS2: data.anginS2,
             anginS3: data.anginS3,
@@ -99,6 +125,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       } else {
         _data = data;
+      }
+      if ((_batteryProtect || _overloadProtect) && !_alertShown) {
+        _alertShown = true;
+        _showBatteryAlert();
+      } else if (!_batteryProtect && !_overloadProtect) {
+        _alertShown = false;
       }
       _bufferGrafik.add(_nilaiUntukMetrik(data, _metrik));
       if (_bufferGrafik.length > _maxBufferPoint) {
@@ -139,7 +171,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
+  void _showBatteryAlert() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _overloadProtect
+              ? 'OVERLOAD! Relay dimatikan otomatis.'
+              : _data.statusBaterai == 'KRITIS'
+                  ? 'BATERAI KRITIS! Relay dimatikan otomatis.'
+                  : 'Baterai rendah. Relay non-aktif sampai baterai pulih.',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
+        backgroundColor: AppColors.danger,
+        duration: const Duration(seconds: 5),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
   void _kirimPerintahRelay(String perintah) {
+    if (_batteryProtect || _overloadProtect) {
+      _showBatteryAlert();
+      return;
+    }
     setState(() {
       if (perintah == 'ON') {
         _data = _data.copyWith(relayOn: true, relayMode: 'MANUAL_ON');
@@ -243,6 +299,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 RelayCard(
                   relayOn: _data.relayOn,
                   mode: _data.relayMode,
+                  batteryProtect: _batteryProtect,
+                  overloadProtect: _overloadProtect,
+                  disabled: _batteryProtect || _overloadProtect,
                   onPilihMode: _kirimPerintahRelay,
                 ),
                 const SizedBox(height: 14),

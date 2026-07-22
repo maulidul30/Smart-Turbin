@@ -5,6 +5,8 @@ class TurbinData {
   final double teganganBaterai;
   final double persenBaterai;
   final String statusBaterai;
+  final bool batteryProtect;
+  final bool overloadProtect;
   final double anginS1;
   final double anginS2;
   final double anginS3;
@@ -18,6 +20,8 @@ class TurbinData {
     required this.teganganBaterai,
     required this.persenBaterai,
     required this.statusBaterai,
+    required this.batteryProtect,
+    required this.overloadProtect,
     required this.anginS1,
     required this.anginS2,
     required this.anginS3,
@@ -33,6 +37,8 @@ class TurbinData {
       teganganBaterai: 0,
       persenBaterai: 0,
       statusBaterai: 'Unknown',
+      batteryProtect: false,
+      overloadProtect: false,
       anginS1: 0,
       anginS2: 0,
       anginS3: 0,
@@ -49,6 +55,8 @@ class TurbinData {
       teganganBaterai: (json['teganganBaterai'] ?? 0).toDouble(),
       persenBaterai: (json['persenBaterai'] ?? 0).toDouble(),
       statusBaterai: json['statusBaterai'] ?? 'Unknown',
+      batteryProtect: json['batteryProtect'] ?? false,
+      overloadProtect: json['overloadProtect'] ?? false,
       anginS1: (json['anginS1'] ?? 0).toDouble(),
       anginS2: (json['anginS2'] ?? 0).toDouble(),
       anginS3: (json['anginS3'] ?? 0).toDouble(),
@@ -67,6 +75,8 @@ class TurbinData {
     double? teganganBaterai,
     double? persenBaterai,
     String? statusBaterai,
+    bool? batteryProtect,
+    bool? overloadProtect,
     double? anginS1,
     double? anginS2,
     double? anginS3,
@@ -80,6 +90,8 @@ class TurbinData {
       teganganBaterai: teganganBaterai ?? this.teganganBaterai,
       persenBaterai: persenBaterai ?? this.persenBaterai,
       statusBaterai: statusBaterai ?? this.statusBaterai,
+      batteryProtect: batteryProtect ?? this.batteryProtect,
+      overloadProtect: overloadProtect ?? this.overloadProtect,
       anginS1: anginS1 ?? this.anginS1,
       anginS2: anginS2 ?? this.anginS2,
       anginS3: anginS3 ?? this.anginS3,

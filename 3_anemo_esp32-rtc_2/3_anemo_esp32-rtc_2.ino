@@ -120,6 +120,21 @@ float teganganKeluar = 0, arusKeluar = 0, dayaKeluar = 0;
 float teganganBaterai = 0;
 int   persenBaterai = 0;
 String statusBaterai = "TIDAK DIKETAHUI";
+bool batteryProtect = false;      // proteksi baterai rendah
+bool overloadProtect = false;     // proteksi overload arus
+
+// Proteksi baterai rendah: aktif di bawah X%, pulih setelah naik di atas Y% (histeresis)
+const int BATTERY_PROTECT_PERSEN = 20;  // proteksi aktif di bawah 20% (KRITIS)
+const int BATTERY_RECOVER_PERSEN = 25;  // pulih setelah naik di atas 25%
+
+// Proteksi overload: aktif di atas X ampere, pulih setelah turun di bawah Y ampere (histeresis)
+const float OVERLOAD_PROTECT_AMPERE = 3.0;   // proteksi aktif di atas 3A
+const float OVERLOAD_RECOVER_AMPERE = 2.5;   // pulih setelah turun di bawah 2.5A
+
+// Sentinel flags: cegah MQTT OFF terkirim berulang saat proteksi aktif
+bool batProtectSentRelay = false;
+bool overloadProtectSentRelay = false;
+bool recoverySentRelay = false;  // cegah cekJadwalRelay() berulang saat proteksi pulih
 
 // Kurva tegangan (V) -> persentase (%) untuk baterai lead-acid 12V.
 // GANTI kurva ini jika memakai LiFePO4 / Li-ion.
@@ -245,6 +260,7 @@ unsigned long lastReadMillis = 0;
 unsigned long lastFirebaseMillis = 0;
 unsigned long lastPowerReadMillis = 0;
 unsigned long lastJadwalCekMillis = 0;
+int x = 0;
 const long interval2s   = 2000;            // realtime MQTT (angin + daya)
 const long interval5m   = 5 * 60 * 1000;   // rekap ke Firebase
 const long intervalJadwal = 15 * 1000;     // cek jadwal tiap 15 detik
@@ -419,6 +435,27 @@ void loop() {
     // Baca sensor daya + hitung status baterai, lalu publish SEMUA data
     // monitoring (angin, daya, baterai, relay) dalam satu topik JSON.
     bacaSensorDaya();
+
+    // Proteksi baterai rendah / overload → paksa relay OFF (kirim sekali via sentinel)
+    if (batteryProtect && !batProtectSentRelay) {
+      batProtectSentRelay = true;
+      setRelay(false, 3); // mode 3 = BATTERY_PROTECT → history jelas
+    }
+    if (overloadProtect && !overloadProtectSentRelay) {
+      overloadProtectSentRelay = true;
+      setRelay(false, 4); // mode 4 = OVERLOAD → history jelas
+    }
+
+    // Recovery: proteksi baru pulih, AUTO → segera cek jadwal (tanpa nunggu 15 detik)
+    if (!batteryProtect && !overloadProtect && relayMode == 0) {
+      if (!statusRelay && !recoverySentRelay) {
+        recoverySentRelay = true;
+        cekJadwalRelay(); // balik ON sesuai jadwal → history ON
+      }
+    } else {
+      recoverySentRelay = false; // reset pas proteksi aktif lagi
+    }
+
     publishDataGabungan();
 
     Serial.printf("Masuk  -> V:%.2f I:%.3f P:%.2f | Keluar -> V:%.2f I:%.3f P:%.2f | Baterai: %.2fV (%d%%, %s)\n",
@@ -476,15 +513,35 @@ void ina226SetupSensor() {
 }
 
 void bacaSensorDaya() {
+
+  
+
+  if (x >= 50 && x <=100) {
+    teganganKeluar = 12.5;
+    arusKeluar     = 3.1;//ina226Keluar.getCurrent();
+  }else{
+    teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
+    arusKeluar     = 2.1;//ina226Keluar.getCurrent();
+  }
+
+  x++;
   teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
   arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
   dayaMasuk     = 3.6;//ina226Masuk.getPower();        // Watt
 
-  teganganKeluar = 12.50;//ina226Keluar.getBusVoltage();
-  arusKeluar     = 2.31;//ina226Keluar.getCurrent();
+  
+  
   dayaKeluar     = 3.4;//ina226Keluar.getPower();
 
   hitungStatusBaterai();
+
+  // Proteksi overload
+  if (arusKeluar > OVERLOAD_PROTECT_AMPERE) {
+    overloadProtect = true;
+  } else if (arusKeluar < OVERLOAD_RECOVER_AMPERE) {
+    overloadProtect = false;
+    overloadProtectSentRelay = false;
+  }
 }
 
 
@@ -514,6 +571,14 @@ void hitungStatusBaterai() {
   else if (persenBaterai >= 50) statusBaterai = "BAIK";
   else if (persenBaterai >= 20) statusBaterai = "RENDAH";
   else statusBaterai = "KRITIS";
+
+  // Proteksi baterai rendah (histeresis)
+  if (persenBaterai < BATTERY_PROTECT_PERSEN) {
+    batteryProtect = true;
+  } else if (persenBaterai >= BATTERY_RECOVER_PERSEN) {
+    batteryProtect = false;
+    batProtectSentRelay = false;
+  }
 }
 
 // =====================================================================
@@ -567,6 +632,7 @@ bool cekDalamJadwal(int tahunSekarang, int bulanSekarang, int hariSekarang, int 
 
 void cekJadwalRelay() {
   if (relayMode != 0) return; // hanya berlaku kalau mode AUTO
+  if (batteryProtect || overloadProtect) return; // proteksi aktif, tahan relay OFF
 
   int tahun, bulan, hari, jam, menit;
   if (!waktuSekarangLengkap(tahun, bulan, hari, jam, menit)) {
@@ -769,8 +835,14 @@ void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu) {
   http.begin(secureClient, url);
   http.addHeader("Content-Type", "application/json");
 
+  String modeStr;
+  if (mode == 1) modeStr = "MANUAL";
+  else if (mode == 3) modeStr = "BATTERY_PROTECT";
+  else if (mode == 4) modeStr = "OVERLOAD";
+  else modeStr = "AUTO"; // 0 = AUTO, 2 = MANUAL_OFF (tetap dulu)
+
   String payload = "{\"aksi\":\"" + String(state ? "ON" : "OFF") + "\"" +
-                    ",\"mode\":\"" + String(mode == 1 ? "MANUAL" : "AUTO") + "\"" +
+                    ",\"mode\":\"" + modeStr + "\"" +
                     ",\"epoch\":" + String((unsigned long)waktu) +
                     ",\"ts\":{\".sv\":\"timestamp\"}}";
 
@@ -816,6 +888,8 @@ void publishDataGabungan() {
   baterai["v"] = teganganBaterai;
   baterai["persen"] = persenBaterai;
   baterai["status"] = statusBaterai;
+  baterai["protect"] = batteryProtect;
+  baterai["overload"] = overloadProtect;
 
   JsonObject relay = doc.createNestedObject("relay");
   relay["status"] = statusRelay ? "ON" : "OFF";

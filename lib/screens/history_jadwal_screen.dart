@@ -344,13 +344,31 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
     );
   }
 
+  String _labelMode(String mode) {
+    switch (mode) {
+      case 'BATTERY_PROTECT': return 'Battery Protect';
+      case 'OVERLOAD':        return 'Overload';
+      case 'MANUAL':          return 'Manual';
+      default:                return 'Jadwal';
+    }
+  }
+
+  Color _warnaMode(String mode) {
+    switch (mode) {
+      case 'BATTERY_PROTECT': return AppColors.danger;
+      case 'OVERLOAD':        return AppColors.danger;
+      case 'MANUAL':          return AppColors.accentGreen;
+      default:                return AppColors.accentGreen;
+    }
+  }
+
   Widget _buildHistoryRow(RelayHistoryItem item, bool dark) {
     final formatter = DateFormat('dd MMM yyyy, HH:mm');
     final nyala = item.aksi == 'ON';
     final txtPrimary =
         dark ? AppColors.textPrimary : AppColors.textPrimaryLight;
-    final txtSec =
-        dark ? AppColors.textSecondary : AppColors.textSecondaryLight;
+    final labelMode = _labelMode(item.mode);
+    final labelColor = _warnaMode(item.mode);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -366,12 +384,29 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text('${item.aksi} · ${item.mode}',
-                style: TextStyle(
-                    color: txtPrimary, fontWeight: FontWeight.w600)),
+            child: Row(
+              children: [
+                Text(item.aksi,
+                    style: TextStyle(
+                        color: txtPrimary, fontWeight: FontWeight.w600)),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: labelColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(labelMode,
+                      style: TextStyle(
+                          color: labelColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
           ),
           Text(formatter.format(item.waktu),
-              style: TextStyle(color: txtSec, fontSize: 12)),
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
         ],
       ),
     );

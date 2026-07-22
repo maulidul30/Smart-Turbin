@@ -125,6 +125,8 @@ class MqttService {
         'teganganBaterai': baterai['v'] ?? 0,
         'persenBaterai': baterai['persen'] ?? 0,
         'statusBaterai': baterai['status'] ?? 'Unknown',
+        'batteryProtect': baterai['protect'] ?? false,
+        'overloadProtect': baterai['overload'] ?? false,
         'relayOn': relay['status'] == 'ON',
         'relayMode': relay['mode'] ?? 'AUTO',
         'jadwal': json['jadwal'] ?? [],
