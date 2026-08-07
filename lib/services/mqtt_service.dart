@@ -102,6 +102,7 @@ class MqttService {
 
       // Konversi format firmware ke format model Flutter
       final angin = json['angin'] as Map<String, dynamic>? ?? {};
+      final rotor = json['rotor'] as Map<String, dynamic>? ?? {};
       final daya = json['daya'] as Map<String, dynamic>? ?? {};
       final masuk = daya['masuk'] as Map<String, dynamic>? ?? {};
       final keluar = daya['keluar'] as Map<String, dynamic>? ?? {};
@@ -112,6 +113,7 @@ class MqttService {
         'anginS1': angin['s1'] ?? 0,
         'anginS2': angin['s2'] ?? 0,
         'anginS3': angin['s3'] ?? 0,
+        'rotorRpm': rotor['rpm'] ?? 0,
         'dayaMasuk': {
           'tegangan': masuk['v'] ?? 0,
           'arus': masuk['i'] ?? 0,

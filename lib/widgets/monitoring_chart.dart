@@ -14,7 +14,8 @@ enum MetrikGrafik {
   teganganBaterai('Tegangan Baterai'),
   anginS1('Angin Sensor 1'),
   anginS2('Angin Sensor 2'),
-  anginS3('Angin Sensor 3');
+  anginS3('Angin Sensor 3'),
+  rotorRpm('Rotor RPM');
 
   final String label;
   const MetrikGrafik(this.label);

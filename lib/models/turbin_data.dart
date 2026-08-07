@@ -10,6 +10,7 @@ class TurbinData {
   final double anginS1;
   final double anginS2;
   final double anginS3;
+  final double rotorRpm;
   final bool relayOn;
   final String relayMode;
   final List<JadwalSlot> jadwal;
@@ -25,6 +26,7 @@ class TurbinData {
     required this.anginS1,
     required this.anginS2,
     required this.anginS3,
+    required this.rotorRpm,
     required this.relayOn,
     required this.relayMode,
     required this.jadwal,
@@ -42,6 +44,7 @@ class TurbinData {
       anginS1: 0,
       anginS2: 0,
       anginS3: 0,
+      rotorRpm: 0,
       relayOn: false,
       relayMode: 'AUTO',
       jadwal: [],
@@ -60,6 +63,7 @@ class TurbinData {
       anginS1: (json['anginS1'] ?? 0).toDouble(),
       anginS2: (json['anginS2'] ?? 0).toDouble(),
       anginS3: (json['anginS3'] ?? 0).toDouble(),
+      rotorRpm: (json['rotorRpm'] ?? 0).toDouble(),
       relayOn: json['relayOn'] ?? false,
       relayMode: json['relayMode'] ?? 'AUTO',
       jadwal: (json['jadwal'] as List<dynamic>?)
@@ -80,6 +84,7 @@ class TurbinData {
     double? anginS1,
     double? anginS2,
     double? anginS3,
+    double? rotorRpm,
     bool? relayOn,
     String? relayMode,
     List<JadwalSlot>? jadwal,
@@ -95,6 +100,7 @@ class TurbinData {
       anginS1: anginS1 ?? this.anginS1,
       anginS2: anginS2 ?? this.anginS2,
       anginS3: anginS3 ?? this.anginS3,
+      rotorRpm: rotorRpm ?? this.rotorRpm,
       relayOn: relayOn ?? this.relayOn,
       relayMode: relayMode ?? this.relayMode,
       jadwal: jadwal ?? this.jadwal,

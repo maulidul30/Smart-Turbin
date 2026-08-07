@@ -88,6 +88,21 @@ float filtered3 = 0;
 // Nilai angin realtime terakhir (dipakai untuk publish JSON gabungan)
 float anginS1 = 0, anginS2 = 0, anginS3 = 0;
 
+// ================= PIN SENSOR ROTOR (KY-003 HALL EFFECT) =================
+// KY-003 = sensor hall effect digital, output LOW saat magnet lewat di depannya.
+// Pasang 1 (atau lebih) magnet kecil di poros/rotor turbin, sensor menghadap
+// lintasan magnet tsb. Modul biasanya sudah ada pull-up onboard, tapi
+// INPUT_PULLUP tetap dipasang di setup() sebagai jaga-jaga.
+#define ROTOR_PIN 4
+
+// Jumlah magnet yang dipasang di rotor. WAJIB DISESUAIKAN dengan hardware
+// asli — kalau cuma 1 magnet, tiap 1 putaran rotor = 1 pulsa.
+const float ROTOR_JUMLAH_MAGNET = 1.0;
+
+volatile unsigned long pulseRotor = 0;
+float filteredRotorRPM = 0;
+float rotorRPM = 0; // nilai realtime terakhir (dipakai untuk publish JSON gabungan)
+
 // ================= VARIABEL HISTORI ANGIN (5 MENIT) =================
 float sum1 = 0, sum2 = 0, sum3 = 0;
 float max1 = 0, max2 = 0, max3 = 0;
@@ -274,6 +289,7 @@ WiFiClientSecure secureClient;
 void IRAM_ATTR isr1() { pulse1++; }
 void IRAM_ATTR isr2() { pulse2++; }
 void IRAM_ATTR isr3() { pulse3++; }
+void IRAM_ATTR isrRotor() { pulseRotor++; }
 
 // ================= DEKLARASI FUGSI
 void ina226SetupSensor();
@@ -289,6 +305,7 @@ void muatJadwal();
 void mqttCallback(char *topic, byte *payload, unsigned int length);
 void reconnectMQTT();
 float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt);
+float hitungRPM(unsigned long pulsa, float &filteredVal, float dt);
 void pushToFirebase(const char* deviceId, float avgSpeed, float mGust);
 void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu);
 void publishDataGabungan();
@@ -311,6 +328,10 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(ANEMO1), isr1, RISING);
   attachInterrupt(digitalPinToInterrupt(ANEMO2), isr2, RISING);
   attachInterrupt(digitalPinToInterrupt(ANEMO3), isr3, RISING);
+
+  // ---- Sensor Rotor (KY-003) ----
+  pinMode(ROTOR_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ROTOR_PIN), isrRotor, FALLING);
 
   // ---- I2C & INA226 ----
   Wire.begin(I2C_SDA, I2C_SCL);
@@ -415,11 +436,13 @@ void loop() {
     unsigned long p1 = pulse1; pulse1 = 0;
     unsigned long p2 = pulse2; pulse2 = 0;
     unsigned long p3 = pulse3; pulse3 = 0;
+    unsigned long pRotor = pulseRotor; pulseRotor = 0;
     interrupts();
 
     float s1 = hitungKecepatan(p1, filtered1, dt);
     float s2 = hitungKecepatan(p2, filtered2, dt);
     float s3 = hitungKecepatan(p3, filtered3, dt);
+    rotorRPM = hitungRPM(pRotor, filteredRotorRPM, dt);
 
     sum1 += s1; sum2 += s2; sum3 += s3;
     readCountAngin++;
@@ -431,6 +454,7 @@ void loop() {
     anginS1 = s1; anginS2 = s2; anginS3 = s3;
 
     Serial.printf("Angin -> S1: %.2f | S2: %.2f | S3: %.2f (m/s)\n", s1, s2, s3);
+    Serial.printf("Rotor -> RPM: %.2f\n", rotorRPM);
 
     // Baca sensor daya + hitung status baterai, lalu publish SEMUA data
     // monitoring (angin, daya, baterai, relay) dalam satu topik JSON.
@@ -516,22 +540,23 @@ void bacaSensorDaya() {
 
   
 
-  if (x >= 50 && x <=100) {
-    teganganKeluar = 12.5;
-    arusKeluar     = 3.1;//ina226Keluar.getCurrent();
-  }else{
-    teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
-    arusKeluar     = 2.1;//ina226Keluar.getCurrent();
-  }
+  // if (x >= 50 && x <=100) {
+  //   teganganKeluar = 12.5;
+  //   arusKeluar     = 3.1;//ina226Keluar.getCurrent();
+  // }else{
+  //   teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
+  //   arusKeluar     = 2.1;//ina226Keluar.getCurrent();
+  // }
 
-  if (x > 100) x = 0; // loop simulasi, reset biar ga overflow
-  x++;
+  // if (x > 100) x = 0; // loop simulasi, reset biar ga overflow
+  // x++;
   teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
   arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
   dayaMasuk     = 3.6;//ina226Masuk.getPower();        // Watt
 
   
-  
+  teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
+  arusKeluar     = 2.1;//ina226Keluar.getCurrent();
   dayaKeluar     = 3.4;//ina226Keluar.getPower();
 
   hitungStatusBaterai();
@@ -801,6 +826,24 @@ float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt) {
   return filteredVal;
 }
 
+// Hitung RPM rotor dari jumlah pulsa KY-003 dalam rentang waktu dt (detik).
+// Sama seperti hitungKecepatan(): pakai low-pass filter (alpha) biar nilai
+// tidak "lompat-lompat" dan langsung 0 kalau tidak ada pulsa (rotor berhenti).
+float hitungRPM(unsigned long pulsa, float &filteredVal, float dt) {
+  float rpmRaw = 0;
+  if (pulsa > 0 && dt > 0) {
+    float putaran = pulsa / ROTOR_JUMLAH_MAGNET; // jumlah putaran penuh dalam dt
+    rpmRaw = (putaran / dt) * 60.0;
+  }
+
+  if (pulsa == 0) {
+    filteredVal = 0;
+  } else {
+    filteredVal = alpha * rpmRaw + (1.0 - alpha) * filteredVal;
+  }
+  return filteredVal;
+}
+
 // =====================================================================
 // ============================ FIREBASE (REST) ========================
 // =====================================================================
@@ -874,6 +917,9 @@ void publishDataGabungan() {
   angin["s1"] = anginS1;
   angin["s2"] = anginS2;
   angin["s3"] = anginS3;
+
+  JsonObject rotor = doc.createNestedObject("rotor");
+  rotor["rpm"] = rotorRPM;
 
   JsonObject daya = doc.createNestedObject("daya");
   JsonObject masuk = daya.createNestedObject("masuk");

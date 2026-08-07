@@ -8,6 +8,7 @@ import '../widgets/battery_gauge.dart';
 import '../widgets/monitoring_chart.dart';
 import '../widgets/power_card.dart';
 import '../widgets/relay_card.dart';
+import '../widgets/rotor_card.dart';
 import '../widgets/wind_card.dart';
 import 'history_jadwal_screen.dart';
 
@@ -121,6 +122,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             anginS1: data.anginS1,
             anginS2: data.anginS2,
             anginS3: data.anginS3,
+            rotorRpm: data.rotorRpm,
           );
         }
       } else {
@@ -161,6 +163,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return d.anginS2;
       case MetrikGrafik.anginS3:
         return d.anginS3;
+      case MetrikGrafik.rotorRpm:
+        return d.rotorRpm;
     }
   }
 
@@ -276,7 +280,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
-                WindCard(s1: _data.anginS1, s2: _data.anginS2, s3: _data.anginS3),
+                WindCard(
+                    s1: _data.anginS1, s2: _data.anginS2, s3: _data.anginS3),
+                const SizedBox(height: 14),
+                RotorCard(rpm: _data.rotorRpm),
                 const SizedBox(height: 14),
                 PowerCard(
                   title: 'ENERGI MASUK (SUMBER)',

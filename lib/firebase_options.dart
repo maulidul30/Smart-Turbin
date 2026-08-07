@@ -31,6 +31,10 @@ class DefaultFirebaseOptions {
         return android;
       case TargetPlatform.iOS:
         return ios;
+      case TargetPlatform.windows:
+      case TargetPlatform.linux:
+      case TargetPlatform.macOS:
+        return desktop;
       default:
         throw UnsupportedError(
           'DefaultFirebaseOptions belum dikonfigurasi untuk platform ini.',
@@ -46,6 +50,17 @@ class DefaultFirebaseOptions {
     databaseURL: 'https://smart-turbin-default-rtdb.asia-southeast1.firebasedatabase.app',
     storageBucket: 'smart-turbin.firebasestorage.app',
   );
+  // Desktop (Windows/Linux/macOS) — pake apiKey yang sama
+  // NOTE: kalau mau formal, jalankan: flutterfire configure --platforms=windows,linux,macos
+  static const FirebaseOptions desktop = FirebaseOptions(
+    apiKey: 'AIzaSyARWxBHI7Gz2RWSPC_c6kRrxqw30wOY3dw',
+    appId: '1:835039149527:windows:xxxxxxxxxxxxxxxx',
+    messagingSenderId: '835039149527',
+    projectId: 'smart-turbin',
+    databaseURL: 'https://smart-turbin-default-rtdb.asia-southeast1.firebasedatabase.app',
+    storageBucket: 'smart-turbin.firebasestorage.app',
+  );
+
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyDktau3tMgm3Tw-JstrB-KKsTRgCGM-hCQ',
     appId: '1:835039149527:ios:092f50c84ef20bc9f71f92',

@@ -7,7 +7,12 @@ import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  try {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  } catch (e) {
+    print('Firebase init gagal (non-fatal): $e');
+    // Firebase ga kritis — history & telemetry aja yg ilang, MQTT tetap jalan
+  }
   runApp(const SmartTurbinApp());
 }
 
