@@ -20,6 +20,8 @@ class MqttService {
   static const String _topicStatus = 'turbin/status'; // LWT
 
   late MqttServerClient _client;
+  bool _isConnecting = false;
+  StreamSubscription<dynamic>? _pesanSub;
 
   final StreamController<bool> _espStatusController = StreamController<bool>.broadcast();
   final StreamController<bool> _mqttStatusController = StreamController<bool>.broadcast();
@@ -47,6 +49,10 @@ class MqttService {
   }
 
   Future<void> connect() async {
+    if (_isConnecting || _client.connectionStatus?.state == MqttConnectionState.connected) {
+      return;
+    }
+    _isConnecting = true;
     try {
       await _client.connect();
     } catch (e) {
@@ -54,6 +60,8 @@ class MqttService {
       _client.disconnect();
       _mqttStatusController.add(false);
       _espStatusController.add(false);
+    } finally {
+      _isConnecting = false;
     }
   }
 
@@ -61,10 +69,13 @@ class MqttService {
     print('MQTT connected to $_broker');
     _mqttStatusController.add(true);
 
-    _client.subscribe(_topicData, MqttQos.atLeastOnce);
-    _client.subscribe(_topicStatus, MqttQos.atLeastOnce);
-
-    _client.updates?.listen((List<MqttReceivedMessage<MqttMessage>> messages) {
+    // Setiap connect() membuat `subscriptionsManager` BARU → `updates` mengembalikan
+    // stream BARU (lihat mqtt_client: connect() -> SubscriptionsManager baru,
+    // disconnect() -> manager di-null). Jadi listener lama (stream lama) mati
+    // setelah reconnect. Cancel dulu lalu re-listen ke stream baru; ini juga
+    // mencegah penumpukan listener -> pesan tidak di-parse dobel.
+    _pesanSub?.cancel();
+    _pesanSub = _client.updates?.listen((List<MqttReceivedMessage<MqttMessage>> messages) {
       for (var message in messages) {
         final recMessage = message.payload as MqttPublishMessage;
         final payload = MqttPublishPayload.bytesToStringAsString(recMessage.payload.message);
@@ -76,6 +87,9 @@ class MqttService {
         }
       }
     });
+
+    _client.subscribe(_topicData, MqttQos.atLeastOnce);
+    _client.subscribe(_topicStatus, MqttQos.atLeastOnce);
   }
 
   void _handleStatusMessage(String payload) {

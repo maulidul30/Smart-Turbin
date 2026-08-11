@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/turbin_data.dart';
@@ -33,6 +35,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _espOnline = false;
   bool _mqttConnected = false;
   int _tabIndex = 0;
+
+  // ESP publish turbin/data tiap 2s. Kalau gak ada data 6 detik → anggap
+  // offline. Jauh lebih cepat dari LWT (keepalive broker ~15s+).
+  Timer? _espOfflineTimer;
+  static const Duration _espTimeout = Duration(seconds: 6);
 
   MetrikGrafik _metrik = MetrikGrafik.teganganMasuk;
   static const int _maxBufferPoint = 30; // 30 poin x 2s = 1 menit terakhir tiap metrik
@@ -76,7 +83,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _onData(TurbinData data) {
     if (!mounted) return;
+    // Ada data MQTT → ESP hidup. Reset timeout offline.
+    _espOfflineTimer?.cancel();
+    _espOfflineTimer = Timer(_espTimeout, () {
+      if (mounted) setState(() => _espOnline = false);
+    });
     setState(() {
+      _espOnline = true;
       // Proteksi: baterai rendah → kirim OFF ke ESP + alert
       if (data.batteryProtect && !_protectRelaySent) {
         _protectRelaySent = true;
@@ -228,6 +241,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _espOfflineTimer?.cancel();
     _mqtt.dispose();
     super.dispose();
   }
