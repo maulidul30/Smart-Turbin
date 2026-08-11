@@ -262,6 +262,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildDashboardTab() {
+    final kartu = <Widget>[
+      WindCard(s1: _data.anginS1, s2: _data.anginS2, s3: _data.anginS3),
+      const SizedBox(height: 14),
+      RotorCard(rpm: _data.rotorRpm),
+      const SizedBox(height: 14),
+      PowerCard(
+        title: 'ENERGI MASUK (SUMBER)',
+        icon: Icons.wind_power,
+        tegangan: _data.dayaMasuk.tegangan,
+        arus: _data.dayaMasuk.arus,
+        daya: _data.dayaMasuk.daya,
+      ),
+      const SizedBox(height: 14),
+      PowerCard(
+        title: 'ENERGI KELUAR (BEBAN)',
+        icon: Icons.electrical_services,
+        tegangan: _data.dayaKeluar.tegangan,
+        arus: _data.dayaKeluar.arus,
+        daya: _data.dayaKeluar.daya,
+      ),
+      const SizedBox(height: 14),
+      _buildKartuBaterai(),
+      const SizedBox(height: 14),
+      RelayCard(
+        relayOn: _data.relayOn,
+        mode: _data.relayMode,
+        batteryProtect: _batteryProtect,
+        overloadProtect: _overloadProtect,
+        disabled: _batteryProtect || _overloadProtect,
+        onPilihMode: _kirimPerintahRelay,
+      ),
+      const SizedBox(height: 14),
+      MonitoringChart(
+        metrikTerpilih: _metrik,
+        onMetrikChanged: _gantiMetrik,
+        dataPoints: _bufferGrafik,
+      ),
+      const SizedBox(height: 14),
+    ];
+
     return RefreshIndicator(
       onRefresh: () async {
         _mqtt.reconnect();
@@ -278,47 +318,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                WindCard(
-                    s1: _data.anginS1, s2: _data.anginS2, s3: _data.anginS3),
-                const SizedBox(height: 14),
-                RotorCard(rpm: _data.rotorRpm),
-                const SizedBox(height: 14),
-                PowerCard(
-                  title: 'ENERGI MASUK (SUMBER)',
-                  icon: Icons.wind_power,
-                  tegangan: _data.dayaMasuk.tegangan,
-                  arus: _data.dayaMasuk.arus,
-                  daya: _data.dayaMasuk.daya,
-                ),
-                const SizedBox(height: 14),
-                PowerCard(
-                  title: 'ENERGI KELUAR (BEBAN)',
-                  icon: Icons.electrical_services,
-                  tegangan: _data.dayaKeluar.tegangan,
-                  arus: _data.dayaKeluar.arus,
-                  daya: _data.dayaKeluar.daya,
-                ),
-                const SizedBox(height: 14),
-                _buildKartuBaterai(),
-                const SizedBox(height: 14),
-                RelayCard(
-                  relayOn: _data.relayOn,
-                  mode: _data.relayMode,
-                  batteryProtect: _batteryProtect,
-                  overloadProtect: _overloadProtect,
-                  disabled: _batteryProtect || _overloadProtect,
-                  onPilihMode: _kirimPerintahRelay,
-                ),
-                const SizedBox(height: 14),
-                MonitoringChart(
-                  metrikTerpilih: _metrik,
-                  onMetrikChanged: _gantiMetrik,
-                  dataPoints: _bufferGrafik,
-                ),
-              ],
-            ),
+            child: LayoutBuilder(builder: (context, constraints) {
+              // Desktop lebar: grid 2 kolom biar hemat vertikal. Kartu grafis
+              // (MonitoringChart) & relay ambil lebar penuh.
+              if (constraints.maxWidth >= 700) {
+                // Pasang 2 kartu per baris, item bernomor ganjil (spacer) diskip.
+                Widget row(int a, int b) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: Padding(padding: const EdgeInsets.only(right: 7), child: kartu[a])),
+                    Expanded(child: Padding(padding: const EdgeInsets.only(left: 7), child: kartu[b])),
+                  ],
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    row(0, 2),        // WindCard + RotorCard
+                    const SizedBox(height: 14),
+                    row(4, 6),        // Power masuk + Power keluar
+                    const SizedBox(height: 14),
+                    kartu[8],         // Baterai (full)
+                    const SizedBox(height: 14),
+                    kartu[10],        // Relay (full)
+                    const SizedBox(height: 14),
+                    kartu[12],        // Grafik (full)
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: kartu,
+              );
+            }),
           ),
         ],
       ),
