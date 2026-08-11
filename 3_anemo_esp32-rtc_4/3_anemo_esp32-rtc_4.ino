@@ -138,9 +138,34 @@ String statusBaterai = "TIDAK DIKETAHUI";
 bool batteryProtect = false;      // proteksi baterai rendah
 bool overloadProtect = false;     // proteksi overload arus
 
-// Proteksi baterai rendah: aktif di bawah X%, pulih setelah naik di atas Y% (histeresis)
-const int BATTERY_PROTECT_PERSEN = 20;  // proteksi aktif di bawah 20% (KRITIS)
-const int BATTERY_RECOVER_PERSEN = 25;  // pulih setelah naik di atas 25%
+// ---------------------------------------------------------------------------
+// DUMMY / PERKIRAAN AWAL — WAJIB ganti dengan nilai ASLI dari pengukuran
+// lapangan. Sistem anemo 12V (kurva lead-acid 12V). Kalau baterai lapangan
+// beda (mis. 2x12V seri jadi 24V, atau LiFePO4), sesuaikan SEMUA nilai di
+// bawah: KAPASITAS_AH, BATTERY_CURVE_V/P, CUTOFF/RECOVER, FULL_CHARGE.
+// ---------------------------------------------------------------------------
+// [DUMMY] Kapasitas baterai (Ah) sesuai LABEL baterai lapangan. Ganti!
+const float KAPASITAS_BATERAI_AH = 100.0;   // <-- GANTI SESUAI LABEL BATERAI
+
+// [DUMMY] Tegangan proteksi instan (bukan dari SOC). Histeresis: cutoff = mati,
+// recover = nyala lagi. Nilai standar 12V lead-acid; WAJIB dikalibrasi dari
+// pengujian sag baterai fisik asli di lapangan.
+const float BATTERY_HARD_CUTOFF_V  = 10.50;  // <-- GANTI dari pengukuran
+const float BATTERY_HARD_RECOVER_V = 11.00;  // <-- GANTI dari pengukuran
+
+// SOC Monitoring: Coulomb counting (integrasi arus × waktu), PISAH dari
+// proteksi. Re-sync ke 100% saat pola full-charge (absorption/float).
+// [DUMMY] float voltage 12V lead-acid ~13.8V; cocokkan dengan setting float MPPT.
+const float FULL_CHARGE_VOLTAGE     = 13.80;  // <-- GANTI dari label MPPT
+const float FULL_CHARGE_ARUS_MAX    = 0.5;    // arus masuk mengecil = hampir penuh
+const unsigned long FULL_CHARGE_STABIL_MS = 5UL * 60UL * 1000UL; // stabil 5 menit
+
+float ahTerpakai = -1;          // -1 = belum diinisialisasi dari Preferences/kurva
+unsigned long waktuTerakhirHitungAh = 0;
+unsigned long fullChargeSejakMillis = 0;
+bool sudahFullSyncPeriodeIni = false;
+const unsigned long SIMPAN_AH_INTERVAL_MS = 5UL * 60UL * 1000UL; // simpan ke flash 5 menit
+unsigned long lastSimpanAhMillis = 0;
 
 // Proteksi overload: aktif di atas X ampere, pulih setelah turun di bawah Y ampere (histeresis)
 const float OVERLOAD_PROTECT_AMPERE = 3.0;   // proteksi aktif di atas 3A
@@ -152,7 +177,8 @@ bool overloadProtectSentRelay = false;
 bool recoverySentRelay = false;  // cegah cekJadwalRelay() berulang saat proteksi pulih
 
 // Kurva tegangan (V) -> persentase (%) untuk baterai lead-acid 12V.
-// GANTI kurva ini jika memakai LiFePO4 / Li-ion.
+// Hanya untuk INISIALISASI AWAL SOC + fallback, BUKAN untuk proteksi.
+// GANTI kurva ini jika memakai LiFePO4 / Li-ion / baterai beda voltase.
 const float BATTERY_CURVE_V[] = {11.31, 11.58, 11.75, 11.90, 12.06, 12.20, 12.32, 12.42, 12.50, 12.70};
 const int   BATTERY_CURVE_P[] = {   0,    10,    20,    30,    40,    50,    60,    70,    80,   100};
 const int   BATTERY_CURVE_N = sizeof(BATTERY_CURVE_P) / sizeof(int);
@@ -391,6 +417,14 @@ void setup() {
 
   // ---- Muat konfigurasi relay tersimpan ----
   muatJadwal();
+
+  // ---- Muat SOC Coulomb counting tersimpan (supaya tidak reset tiap restart) ----
+  preferensi.begin("cfg-baterai", true);
+  if (preferensi.isKey("ahTerpakai")) {
+    ahTerpakai = preferensi.getFloat("ahTerpakai", -1);
+    Serial.printf("SOC Coulomb: dimuat dari flash, ahTerpakai=%.2f\n", ahTerpakai);
+  }
+  preferensi.end();
   // DEBUG SEMENTARA — hapus setelah masalah selesai
   // Serial.println("=== ISI JADWAL SETELAH MUAT DARI NVS ===");
   // for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
@@ -415,13 +449,16 @@ void loop() {
       Serial.println("WiFi terputus, mencoba reconnect...");
       WiFi.reconnect();
     }
-    return; // tunggu WiFi nyambung dulu sebelum lanjut ke MQTT/sensor
+    // JANGAN return di sini — logika sensor/jadwal/proteksi tetap jalan
+    // offline. Hanya MQTT & Firebase yang di-skip.
   }
 
   if (!mqtt.connected()) {
     reconnectMQTT();
   }
-  mqtt.loop();
+  if (mqtt.connected()) {
+    mqtt.loop();
+  }
 
   unsigned long currentMillis = millis();
 
@@ -579,31 +616,96 @@ void hitungStatusBaterai() {
   // Ganti ke teganganMasuk jika topologi wiring-mu berbeda.
   teganganBaterai = teganganKeluar;
 
-  if (teganganBaterai <= BATTERY_CURVE_V[0]) {
-    persenBaterai = 0;
-  } else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) {
-    persenBaterai = 100;
-  } else {
-    for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
-      if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
-        float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
-        persenBaterai = BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]);
-        break;
+  cekProteksiBaterai();  // emergency: murni dari tegangan instan, independen dari SOC
+  hitungSOCCoulomb();    // monitoring: SOC via Coulomb counting + auto re-sync
+}
+
+// =====================================================================
+// ==================== PROTEKSI EMERGENCY (independen) ================
+// =====================================================================
+// SENGAJA tidak menyentuh persenBaterai/SOC sama sekali -> proteksi selalu
+// reaktif ke kondisi hardware nyata (tegangan instan), tidak peduli SOC
+// monitoring sedang akurat atau drift. Pakai histeresis (cutoff/recover)
+// biar tidak toggling di ambang batas.
+void cekProteksiBaterai() {
+  if (teganganBaterai <= BATTERY_HARD_CUTOFF_V) {
+    batteryProtect = true;
+  } else if (teganganBaterai >= BATTERY_HARD_RECOVER_V) {
+    batteryProtect = false;
+    batProtectSentRelay = false;
+  }
+  // else: di zona hysteresis (antara cutoff & recover), pertahankan status berjalan
+}
+
+// =====================================================================
+// ============ SOC MONITORING: COULOMB COUNTING + AUTO RE-SYNC ========
+// =====================================================================
+// Dipanggil tiap bacaSensorDaya() (~2 detik sekali). Sama sekali tidak
+// dipakai untuk keputusan proteksi -> lihat cekProteksiBaterai() di atas.
+void hitungSOCCoulomb() {
+  unsigned long now = millis();
+
+  // --- Inisialisasi pertama kali (baru boot, belum ada nilai) ---
+  if (ahTerpakai < 0) {
+    // Belum ada histori tersimpan -> tebakan awal dari kurva tegangan,
+    // sekali saja saat ini, supaya tidak mulai dari 0Ah/100% secara sembarangan.
+    int persenAwal;
+    if (teganganBaterai <= BATTERY_CURVE_V[0]) persenAwal = 0;
+    else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) persenAwal = 100;
+    else {
+      persenAwal = 50; // fallback kasar; akan dikoreksi otomatis saat full-charge tercapai
+      for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
+        if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
+          float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
+          persenAwal = (int)(BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]) + 0.5f);
+          break;
+        }
       }
     }
+    ahTerpakai = KAPASITAS_BATERAI_AH * (100 - persenAwal) / 100.0;
+    waktuTerakhirHitungAh = now;
+    Serial.printf("SOC Coulomb: inisialisasi awal dari tegangan, tebakan %d%%\n", persenAwal);
   }
+
+  // --- Integrasi arus × waktu ---
+  float deltaJam = (now - waktuTerakhirHitungAh) / 3600000.0f;
+  waktuTerakhirHitungAh = now;
+  if (deltaJam > 0 && deltaJam < 1.0f) { // guard: lewati lonjakan aneh (millis() overflow/restart)
+    float arusNet = arusKeluar - arusMasuk; // positif = baterai terkuras
+    ahTerpakai += arusNet * deltaJam;
+    if (ahTerpakai < 0) ahTerpakai = 0;
+    if (ahTerpakai > KAPASITAS_BATERAI_AH) ahTerpakai = KAPASITAS_BATERAI_AH;
+  }
+
+  persenBaterai = (int)(100.0f - (ahTerpakai / KAPASITAS_BATERAI_AH * 100.0f) + 0.5f);
 
   if (persenBaterai >= 90) statusBaterai = "PENUH";
   else if (persenBaterai >= 50) statusBaterai = "BAIK";
   else if (persenBaterai >= 20) statusBaterai = "RENDAH";
   else statusBaterai = "KRITIS";
 
-  // Proteksi baterai rendah (histeresis)
-  if (persenBaterai < BATTERY_PROTECT_PERSEN) {
-    batteryProtect = true;
-  } else if (persenBaterai >= BATTERY_RECOVER_PERSEN) {
-    batteryProtect = false;
-    batProtectSentRelay = false;
+  // --- Auto re-sync ke 100% saat pola full-charge (absorption/float) terdeteksi ---
+  if (teganganBaterai >= FULL_CHARGE_VOLTAGE && arusMasuk > 0.01f && arusMasuk <= FULL_CHARGE_ARUS_MAX) {
+    if (fullChargeSejakMillis == 0) fullChargeSejakMillis = now;
+    if (!sudahFullSyncPeriodeIni && (now - fullChargeSejakMillis >= FULL_CHARGE_STABIL_MS)) {
+      ahTerpakai = 0;
+      sudahFullSyncPeriodeIni = true;
+      Serial.println("SOC Coulomb: auto re-sync ke 100% (pola full-charge terdeteksi).");
+    }
+  } else {
+    fullChargeSejakMillis = 0;
+  }
+  // Buka lagi kesempatan re-sync berikutnya begitu baterai mulai terpakai lagi
+  if (arusKeluar > 0.1f && persenBaterai < 95) {
+    sudahFullSyncPeriodeIni = false;
+  }
+
+  // --- Simpan ke flash berkala (bukan tiap 2 detik, supaya flash tidak cepat aus) ---
+  if (now - lastSimpanAhMillis >= SIMPAN_AH_INTERVAL_MS) {
+    lastSimpanAhMillis = now;
+    preferensi.begin("cfg-baterai", false);
+    preferensi.putFloat("ahTerpakai", ahTerpakai);
+    preferensi.end();
   }
 }
 
@@ -782,6 +884,10 @@ void reconnectMQTT() {
   if (millis() - lastMqttRetry < 5000) return;
   lastMqttRetry = millis();
 
+  // Jangan coba connect kalau WiFi down — mqtt.connect() blocking &
+  // bisa hang berdetik-detiks, bikin loop macet (serial monitor berhenti).
+  if (WiFi.status() != WL_CONNECTED) return;
+
   Serial.print("Mencoba koneksi MQTT...");
   String clientId = "TURBIN-ESP32-" + WiFi.macAddress();
   clientId.replace(":", "");
@@ -796,7 +902,9 @@ void reconnectMQTT() {
 
   if (mqtt.connect(clientId.c_str(), NULL, NULL, willTopic, willQos, willRetain, willPayload)) {
     Serial.println("Terhubung!");
-    // Publish "online" — broker auto-publish "offline" saat disconnect mendadak
+    // Publish "online" (retained) — menimpa retained "offline" lama dari LWT,
+    // supaya dashboard yang subscribe belakangan tidak dapet status stale.
+    // Broker auto-publish "offline" (retained) lagi saat disconnect mendadak.
     mqtt.publish(willTopic, "online", true);
     mqtt.subscribe((String(TOPIK_DASAR) + "relay/set").c_str());
     mqtt.subscribe((String(TOPIK_DASAR) + "relay/jadwal/set").c_str());

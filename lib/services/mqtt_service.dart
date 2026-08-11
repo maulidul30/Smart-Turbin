@@ -11,7 +11,13 @@ class MqttService {
   // Konfigurasi broker MQTT - HARUS SAMA dengan firmware ESP32
   static const String _broker = 'broker.emqx.io';
   static const int _port = 1883;
-  static const String _clientId = 'smart_turbin_app';
+
+  // ClientId WAJIB unik per koneksi (MQTT spec). Kalau sama (misal 2 dashboard:
+  // Windows + Android), broker emqx.io akan KICK koneksi lama → salah satu tampil
+  // ESP off walau online. Tambah random suffix biar aman multi-instance.
+  static final String _clientId =
+      'smart_turbin_app_${DateTime.now().millisecondsSinceEpoch}_${_acak()}';
+  static String _acak() => DateTime.now().microsecondsSinceEpoch.remainder(100000).toString();
 
   // Topics MQTT - HARUS SAMA dengan firmware ESP32
   static const String _topicData = 'turbin/data';
