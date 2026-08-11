@@ -39,39 +39,24 @@ class RotorCard extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  rpm.toStringAsFixed(1),
-                  style: TextStyle(
-                      color: txtPrimary,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(width: 6),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text('RPM', style: TextStyle(color: txtSec, fontSize: 14)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: rpm > 0
-                        ? AppColors.accentGreen.withValues(alpha: 0.15)
-                        : AppColors.textSecondary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    rpm > 0 ? 'ROTOR BERPUTAR' : 'ROTOR MESIN',
-                    style: TextStyle(
-                        color: rpm > 0 ? AppColors.accentGreen : txtSec,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Text('RPM', style: TextStyle(color: txtSec, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Text(
+                        rpm.toStringAsFixed(1),
+                        style: TextStyle(
+                            color: txtPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        rpm > 0 ? 'BERPUTAR' : 'DIAM',
+                        style: TextStyle(color: txtSec, fontSize: 11),
+                      ),
+                    ],
                   ),
                 ),
               ],

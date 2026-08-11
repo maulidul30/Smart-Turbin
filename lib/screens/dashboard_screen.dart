@@ -35,8 +35,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _tabIndex = 0;
 
   MetrikGrafik _metrik = MetrikGrafik.teganganMasuk;
-  final List<double> _bufferGrafik = [];
-  static const int _maxBufferPoint = 60;
+  static const int _maxBufferPoint = 30; // 30 poin x 2s = 1 menit terakhir tiap metrik
+
+  /// Buffer terpisah per metrik → pindah antar grafik nggak reset riwayat
+  /// masing-masing. Prefill 0 biar sumbu X tetap tampil rentang 0–1 menit,
+  /// bukan tumbuh pelan dari 1 titik. ESP mati → garis rata 0.
+  final Map<MetrikGrafik, List<double>> _bufferGrafik = {};
+  List<double> _bufferUntuk(MetrikGrafik m) => _bufferGrafik.putIfAbsent(
+      m, () => List<double>.filled(_maxBufferPoint, 0, growable: true));
 
   // Proteksi baterai rendah
   bool get _batteryProtect => _data.batteryProtect;
@@ -134,9 +140,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       } else if (!_batteryProtect && !_overloadProtect) {
         _alertShown = false;
       }
-      _bufferGrafik.add(_nilaiUntukMetrik(data, _metrik));
-      if (_bufferGrafik.length > _maxBufferPoint) {
-        _bufferGrafik.removeAt(0);
+      // Update buffer SEMUA metrik setiap data masuk (tiap 2s) → grafik
+      // lain terus berjalan realtime di belakang layar meski gak dibuka.
+      // pas pindah ke metrik lain, riwayatnya uda keluar 1 menit penuh.
+      for (final m in MetrikGrafik.values) {
+        _bufferUntuk(m)
+          ..removeAt(0)
+          ..add(_nilaiUntukMetrik(data, m));
       }
     });
   }
@@ -171,7 +181,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _gantiMetrik(MetrikGrafik m) {
     setState(() {
       _metrik = m;
-      _bufferGrafik.clear();
     });
   }
 
@@ -297,7 +306,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       MonitoringChart(
         metrikTerpilih: _metrik,
         onMetrikChanged: _gantiMetrik,
-        dataPoints: _bufferGrafik,
+        dataPoints: _bufferUntuk(_metrik),
       ),
       const SizedBox(height: 14),
     ];
@@ -385,7 +394,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: AppColors.accentGreen.withOpacity(0.15),
+                      color: AppColors.accentGreen.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
