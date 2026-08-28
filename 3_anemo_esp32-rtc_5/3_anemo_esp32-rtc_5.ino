@@ -52,11 +52,15 @@
 #include <PubSubClient.h>
 #include <HTTPClient.h>
 #include <Wire.h>
-#include <INA226.h>
+#include <INA219.h>
 #include <RTClib.h>
 #include <time.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
+#include <SPI.h>
+#include <TFT_eSPI.h>
+
+TFT_eSPI tft = TFT_eSPI();
 
 // ================= FIREBASE =================
 // PASTIKAN diakhiri dengan tanda "/"
@@ -70,9 +74,9 @@ const int   MQTT_PORT   = 1883;
 const char* TOPIK_DASAR = "turbin/";
 
 // ================= PIN ANEMOMETER (disesuaikan ke GPIO ESP32) =================
-#define ANEMO1 16
-#define ANEMO2 17
-#define ANEMO3 18
+#define ANEMO1 33
+#define ANEMO2 32
+#define ANEMO3 35
 
 const float JUMLAH_CELAH = 18.0;
 const float alpha = 0.15;
@@ -93,7 +97,7 @@ float anginS1 = 0, anginS2 = 0, anginS3 = 0;
 // Pasang 1 (atau lebih) magnet kecil di poros/rotor turbin, sensor menghadap
 // lintasan magnet tsb. Modul biasanya sudah ada pull-up onboard, tapi
 // INPUT_PULLUP tetap dipasang di setup() sebagai jaga-jaga.
-#define ROTOR_PIN 4
+#define ROTOR_PIN 34
 
 // Jumlah magnet yang dipasang di rotor. WAJIB DISESUAIKAN dengan hardware
 // asli — kalau cuma 1 magnet, tiap 1 putaran rotor = 1 pulsa.
@@ -109,23 +113,48 @@ float max1 = 0, max2 = 0, max3 = 0;
 int readCountAngin = 0;
 
 // ================= PIN RELAY =================
-#define RELAY_PIN 25
+#define RELAY_PIN 26
 #define RELAY_AKTIF_LOW false   // ubah true kalau modul relay aktif LOW
+
+// ============== LCD ===============
+// ============== LCD (TEMA OUTDOOR / LIGHT MODE) ===============
+#define WARNA_BG       0xEF5D // Abu-abu sangat terang (Light Grey) untuk mengurangi silau
+#define WARNA_KARTU    TFT_WHITE // Background kartu putih bersih
+#define WARNA_TEKS     TFT_BLACK // Teks hitam solid agar sangat jelas di siang hari
+#define WARNA_AKSEN    TFT_BLUE  // Aksen biru tua (lebih kontras dibanding Cyan)
+#define WARNA_HIJAU    0x05E0    // Hijau yang sedikit lebih pekat agar jelas di atas putih
+#define WARNA_MERAH    TFT_RED   // Merah standar tetap terlihat jelas
+#define WARNA_KUNING   0xFC00    // Kuning ke-oranye-an (Kuning biasa tidak akan terlihat di background putih)
+#define WARNA_ABU      0x39E7    // Abu-abu gelap (Dark Grey) untuk teks label sub-judul
+
+int halamanAtas = 0;                 // 0 = Daya, 1 = Angin & Rotor
+const int JUMLAH_HALAMAN_ATAS = 2;
+unsigned long lastGantiHalamanMillis = 0;
+const unsigned long intervalGantiHalaman = 10000; // 5 detik
+
+unsigned long lastTftUpdate = 0;
+const long intervalTft = 2000; // Update layar tiap 2 detik
+
+const int Y_JAM = 10;
+const int Y_LABEL_ANGIN = 36, Y_VAL_ANGIN = 48, Y_VAL_RPM = 66;
+const int Y_LABEL_DAYA = 96,  Y_VAL_IN = 108,  Y_VAL_OUT = 126;
+const int Y_LABEL_BAT = 156,  Y_VAL_BAT = 168;
+const int Y_LABEL_RELAY = 198, Y_VAL_RELAY = 210, Y_VAL_KONEKSI = 232;
 
 // ================= I2C / INA226 =================
 #define I2C_SDA 21
 #define I2C_SCL 22
 
-#define INA_IN_ADDR  0x40   // sensor sisi MASUK (sumber -> baterai)
-#define INA_OUT_ADDR 0x41   // sensor sisi KELUAR (baterai -> beban)
+#define INA_IN_ADDR  0x41   // sensor sisi MASUK (sumber -> baterai)
+#define INA_OUT_ADDR 0x40   // sensor sisi KELUAR (baterai -> beban)
 
-const float INA_SHUNT_OHM  = 0.1;   // ohm, SESUAIKAN dengan modul
+const float INA_SHUNT_OHM  = 0.01;   // ohm, SESUAIKAN dengan modul
 const float INA_MAX_AMPERE = 3.2;   // ampere, SESUAIKAN dengan kebutuhan
 
 // Objek library INA226 (RobTillaart) - kalibrasi tinggal 1 baris, tanpa
 // hitung register/LSB manual.
-INA226 ina226Masuk(INA_IN_ADDR);
-INA226 ina226Keluar(INA_OUT_ADDR);
+INA219 ina219Masuk(INA_IN_ADDR);
+INA219 ina219Keluar(INA_OUT_ADDR);
 
 // Hasil pembacaan terakhir
 float teganganMasuk = 0, arusMasuk = 0, dayaMasuk = 0;
@@ -304,7 +333,7 @@ unsigned long lastJadwalCekMillis = 0;
 int x = 0;
 const long interval2s   = 2000;            // realtime MQTT (angin + daya)
 const long interval5m   = 5 * 60 * 1000;   // rekap ke Firebase
-const long intervalJadwal = 15 * 1000;     // cek jadwal tiap 15 detik
+const long intervalJadwal = 5 * 1000;      // cek jadwal tiap 5 detik
 
 // ================= NETWORK CLIENT =================
 WiFiClient espClient;
@@ -335,6 +364,10 @@ float hitungRPM(unsigned long pulsa, float &filteredVal, float dt);
 void pushToFirebase(const char* deviceId, float avgSpeed, float mGust);
 void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu);
 void publishDataGabungan();
+void gambarLayoutStatis();
+void gambarHalamanAtas(int halaman);
+void updateHalamanAtas(int halaman);
+void updateBaterauRelay();
 
 
 // =====================================================================
@@ -362,6 +395,12 @@ void setup() {
   // ---- I2C & INA226 ----
   Wire.begin(I2C_SDA, I2C_SCL);
   ina226SetupSensor();
+
+ // ---- Setup LCD TFT ----
+  tft.init();
+  tft.setRotation(1);
+  tft.fillScreen(WARNA_BG);
+  gambarLayoutStatis();
 
   // ---- WiFi (WiFiManager, sama seperti versi ESP8266) ----
   WiFiManager wifiManager;
@@ -497,6 +536,8 @@ void loop() {
     // monitoring (angin, daya, baterai, relay) dalam satu topik JSON.
     bacaSensorDaya();
 
+    // tampilkanLCD();
+
     // Proteksi baterai rendah / overload → paksa relay OFF (kirim sekali via sentinel)
     if (batteryProtect && !batProtectSentRelay) {
       batProtectSentRelay = true;
@@ -523,14 +564,23 @@ void loop() {
                   teganganMasuk, arusMasuk, dayaMasuk,
                   teganganKeluar, arusKeluar, dayaKeluar,
                   teganganBaterai, persenBaterai, statusBaterai.c_str());
+
+    Serial.println("=== ISI JADWAL SETELAH MUAT DARI NVS ===");
+    for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+      Serial.printf("Slot %d: aktif=%d | mulai=%04d-%02d-%02d %02d:%02d | selesai=%04d-%02d-%02d %02d:%02d\n",
+        i, jadwal[i].aktif,
+        jadwal[i].tahunMulai, jadwal[i].bulanMulai, jadwal[i].hariMulai, jadwal[i].jamMulai, jadwal[i].menitMulai,
+        jadwal[i].tahunSelesai, jadwal[i].bulanSelesai, jadwal[i].hariSelesai, jadwal[i].jamSelesai, jadwal[i].menitSelesai);
+    }
   }
 
   // ---------------------------------------------------------
-  // LOGIKA 2: CEK JADWAL RELAY (setiap 15 detik, hanya mode AUTO)
+  // LOGIKA 2: CLEANUP JADWAL KADALUARSA + CEK JADWAL RELAY (setiap 15 detik)
   // ---------------------------------------------------------
   if (currentMillis - lastJadwalCekMillis >= intervalJadwal) {
     lastJadwalCekMillis = currentMillis;
-    cekJadwalRelay();
+    hapusJadwalKadaluarsa(); // jalan terlepas dari mode relay
+    cekJadwalRelay();        // hanya jalan kalau mode AUTO
   }
 
   // ---------------------------------------------------------
@@ -554,47 +604,70 @@ void loop() {
       readCountAngin = 0;
     }
   }
+
+  // ---------------------------------------------------------
+  // LOGIKA 4: UPDATE DATA LCD (tiap 2 detik) + GANTI HALAMAN ATAS (tiap 5 detik)
+  // ---------------------------------------------------------
+  if (currentMillis - lastTftUpdate >= intervalTft) {
+    lastTftUpdate = currentMillis;
+    updateHalamanAtas(halamanAtas);
+    updateBaterauRelay();
+  }
+  if (currentMillis - lastGantiHalamanMillis >= intervalGantiHalaman) {
+    lastGantiHalamanMillis = currentMillis;
+    halamanAtas = (halamanAtas + 1) % JUMLAH_HALAMAN_ATAS;
+    gambarHalamanAtas(halamanAtas);   // gambar ulang judul & label halaman baru
+    updateHalamanAtas(halamanAtas);   // langsung isi datanya, jangan nunggu 2 detik
+  }
+
+ 
 }
 
 // =====================================================================
-// ============================ FUNGSI INA226 =========================
+// ============================ FUNGSI INA219 =========================
 // =====================================================================
 // Inisialisasi & kalibrasi kedua sensor - cukup 1 baris per sensor,
 // tidak perlu hitung register/LSB manual lagi.
 void ina226SetupSensor() {
-  if (!ina226Masuk.begin()) {
-    Serial.println("ERROR: INA226 MASUK (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
+  if (!ina219Masuk.begin()) {
+    Serial.println("ERROR: INA219 MASUK/MPPT (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
+  }else{
+    ina219Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
+    ina219Masuk.setBusADC(14);
+    ina219Masuk.setShuntADC(14);
+    Serial.println("INA MASUK BERHASIL CONNECT\n");
   }
-  ina226Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
 
-  if (!ina226Keluar.begin()) {
-    Serial.println("ERROR: INA226 KELUAR (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
+  if (!ina219Keluar.begin()) {
+    Serial.println("ERROR: INA219 KELUAR/BEBAN (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
+  }else{
+    ina219Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
+    ina219Keluar.setBusADC(14);
+    ina219Keluar.setShuntADC(14);
+    Serial.println("INA KELUAR BERHASIL CONNECT\n");
   }
-  ina226Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
 }
 
 void bacaSensorDaya() {
 
-  
-
   // if (x >= 50 && x <=100) {
   //   teganganKeluar = 12.5;
-  //   arusKeluar     = 3.1;//ina226Keluar.getCurrent();
+  //   arusKeluar     = 3.1;//ina219Keluar.getCurrent();
   // }else{
-  //   teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
-  //   arusKeluar     = 2.1;//ina226Keluar.getCurrent();
+  //   teganganKeluar = 12.5;//ina219Keluar.getBusVoltage();
+  //   arusKeluar     = 2.1;//ina219Keluar.getCurrent();
   // }
 
   // if (x > 100) x = 0; // loop simulasi, reset biar ga overflow
   // x++;
-  teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
-  arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
-  dayaMasuk     = 3.6;//ina226Masuk.getPower();        // Watt
+  teganganMasuk = ina219Masuk.getBusVoltage();   // Volt
+  arusMasuk     = ina219Masuk.getCurrent();      // Ampere
+  dayaMasuk     = ina219Masuk.getPower();        // Watt
 
   
-  teganganKeluar = 12.5;//ina226Keluar.getBusVoltage();
-  arusKeluar     = 2.1;//ina226Keluar.getCurrent();
-  dayaKeluar     = 3.4;//ina226Keluar.getPower();
+  teganganKeluar = 11.5;//ina219Keluar.getBusVoltage(); 
+  arusKeluar     = 2.5;//ina219Keluar.getCurrent();
+  dayaKeluar     = ina219Keluar.getPower();
 
   hitungStatusBaterai();
 
@@ -758,6 +831,40 @@ bool cekDalamJadwal(int tahunSekarang, int bulanSekarang, int hariSekarang, int 
   return false;
 }
 
+// Hapus jadwal yang sudah melewati waktu selesai (kadaluarsa)
+void hapusJadwalKadaluarsa() {
+  int tahun, bulan, hari, jam, menit;
+  if (!waktuSekarangLengkap(tahun, bulan, hari, jam, menit)) return;
+
+  unsigned long menitSekarang = ((unsigned long)(tahun * 365 + bulan * 30 + hari)) * 1440 + jam * 60 + menit;
+  bool adaPerubahan = false;
+
+  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+    if (!jadwal[i].aktif) continue;
+    if (jadwal[i].tahunSelesai == 0) continue; // backward compat: skip slot tanpa tanggal
+
+    unsigned long selesai = ((unsigned long)(jadwal[i].tahunSelesai * 365 + jadwal[i].bulanSelesai * 30 + jadwal[i].hariSelesai)) * 1440
+                           + jadwal[i].jamSelesai * 60 + jadwal[i].menitSelesai;
+
+    // Jika waktu sekarang sudah melewati waktu selesai, hapus jadwal
+    if (menitSekarang > selesai) {
+      Serial.printf("Jadwal slot %d sudah kadaluarsa, dihapus dari NVS.\n", i);
+      jadwal[i].tahunMulai = 0; jadwal[i].bulanMulai = 0; jadwal[i].hariMulai = 0;
+      jadwal[i].jamMulai = 0; jadwal[i].menitMulai = 0;
+      jadwal[i].tahunSelesai = 0; jadwal[i].bulanSelesai = 0; jadwal[i].hariSelesai = 0;
+      jadwal[i].jamSelesai = 0; jadwal[i].menitSelesai = 0;
+      jadwal[i].aktif = false;
+      adaPerubahan = true;
+    }
+  }
+
+  if (adaPerubahan) {
+    simpanJadwal(); // update NVS
+    publishDataGabungan(); // update MQTT agar app tahu jadwal berubah
+    Serial.println("Jadwal relay diperbarui (auto-cleanup jadwal kadaluarsa).");
+  }
+}
+
 void cekJadwalRelay() {
   if (relayMode != 0) return; // hanya berlaku kalau mode AUTO
   if (batteryProtect || overloadProtect) return; // proteksi aktif, tahan relay OFF
@@ -832,6 +939,19 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
     DeserializationError err = deserializeJson(doc, pesan);
     if (!err && doc.is<JsonArray>()) {
       JsonArray arr = doc.as<JsonArray>();
+
+      // PENTING: reset SEMUA slot ke kosong/nonaktif dulu sebelum diisi ulang.
+      // Tanpa ini, kalau payload yang dikirim app lebih pendek dari 10 slot,
+      // slot sisanya akan tetap memakai jadwal LAMA (tidak ikut ke-update),
+      // sehingga bisa ada jadwal "hantu" yang tetap aktif tanpa disadari.
+      for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+        jadwal[i].tahunMulai = 0; jadwal[i].bulanMulai = 0; jadwal[i].hariMulai = 0;
+        jadwal[i].jamMulai = 0; jadwal[i].menitMulai = 0;
+        jadwal[i].tahunSelesai = 0; jadwal[i].bulanSelesai = 0; jadwal[i].hariSelesai = 0;
+        jadwal[i].jamSelesai = 0; jadwal[i].menitSelesai = 0;
+        jadwal[i].aktif = false;
+      }
+
       int idx = 0;
       for (JsonObject obj : arr) {
         if (idx >= JUMLAH_SLOT_JADWAL) break;
@@ -1090,4 +1210,160 @@ void publishDataGabungan() {
   if (!mqtt.publish(topik.c_str(), (const uint8_t*)buf, len, true)) { // retained
     Serial.println("WARNING: publish turbin/data gagal (cek MQTT buffer size / koneksi).");
   }
+}
+
+// =====================================================================
+// ========================= FUNGSI LAYAR TFT UI =======================
+// =====================================================================
+
+// Dipanggil SEKALI saat boot: Menggambar layout dasar bentuk Kartu (Card)
+void gambarLayoutStatis() {
+  tft.fillScreen(WARNA_BG);
+
+  // --- Gambar Card untuk Baterai & Relay (Zona Bawah - Statis) ---
+  tft.fillRoundRect(5, 150, 310, 85, 8, WARNA_KARTU);
+
+  // Label Judul Zona Bawah
+  tft.setTextFont(2);
+  tft.setTextColor(WARNA_AKSEN, WARNA_KARTU);
+  tft.drawString("STATUS BATERAI", 15, 155, 2);
+  tft.drawString("KONTROL RELAY", 205, 155, 2);
+
+  // Gambar Outline Ikon Baterai (Statis, isinya diupdate nanti)
+  tft.drawRoundRect(15, 180, 60, 30, 4, WARNA_TEKS);
+  tft.fillRoundRect(75, 188, 5, 14, 2, WARNA_TEKS); // Kepala/kutub baterai
+
+  // Panggil gambar card atas pertama kali
+  gambarHalamanAtas(halamanAtas);
+}
+
+// Dipanggil tiap kali halaman ATAS berganti (tiap 5 detik)
+void gambarHalamanAtas(int halaman) {
+  // Bersihkan HANYA zona atas
+  tft.fillRect(0, 0, 320, 145, WARNA_BG); 
+  
+  // Gambar Card untuk zona atas
+  tft.fillRoundRect(5, 5, 310, 140, 8, WARNA_KARTU);
+
+  tft.setTextFont(4);
+  tft.setTextColor(WARNA_AKSEN, WARNA_KARTU);
+
+  if (halaman == 0) {
+    // --- Header Halaman 0: DAYA ---
+    tft.drawCentreString("MONITORING DAYA", 160, 12, 4);
+    tft.drawFastHLine(20, 38, 280, WARNA_AKSEN); // Garis bawah judul
+
+    // Label Kolom Daya
+    tft.setTextFont(2);
+    tft.setTextColor(WARNA_ABU, WARNA_KARTU);
+    tft.drawCentreString("DAYA MASUK (IN)", 85, 45, 2);
+    tft.drawCentreString("DAYA KELUAR (OUT)", 235, 45, 2);
+
+    // Garis pemisah tengah vertikal
+    tft.drawFastVLine(160, 45, 90, WARNA_AKSEN);
+
+  } else {
+    // --- Header Halaman 1: ANGIN ---
+    tft.drawCentreString("ANGIN & ROTOR", 160, 12, 4);
+    tft.drawFastHLine(20, 38, 280, WARNA_AKSEN);
+
+    // Label Kolom Angin
+    tft.setTextFont(2);
+    tft.setTextColor(WARNA_ABU, WARNA_KARTU);
+    tft.drawString("Sensor 1:", 20, 50, 2);
+    tft.drawString("Sensor 2:", 170, 50, 2);
+    tft.drawString("Sensor 3:", 20, 95, 2);
+    tft.drawString("Rotor RPM:", 170, 95, 2);
+  }
+}
+
+// Dipanggil tiap 2 detik: update angka di area atas agar tidak kedip (no flicker)
+void updateHalamanAtas(int halaman) {
+  char buf[32];
+
+  if (halaman == 0) {
+    // ---- DATA DAYA (Kiri = Masuk, Kanan = Keluar) ----
+    tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
+    tft.setTextFont(4);
+
+    // Sisi Masuk
+    snprintf(buf, sizeof(buf), "%5.1f V", teganganMasuk);
+    tft.drawCentreString(buf, 85, 65, 4);
+    snprintf(buf, sizeof(buf), "%5.2f A", arusMasuk);
+    tft.drawCentreString(buf, 85, 90, 4);
+    snprintf(buf, sizeof(buf), "%5.1f W", dayaMasuk);
+    tft.drawCentreString(buf, 85, 115, 4);
+
+    // Sisi Keluar
+    snprintf(buf, sizeof(buf), "%5.1f V", teganganKeluar);
+    tft.drawCentreString(buf, 235, 65, 4);
+    snprintf(buf, sizeof(buf), "%5.2f A", arusKeluar);
+    tft.drawCentreString(buf, 235, 90, 4);
+    snprintf(buf, sizeof(buf), "%5.1f W", dayaKeluar);
+    tft.drawCentreString(buf, 235, 115, 4);
+
+  } else {
+    // ---- DATA ANGIN & ROTOR (4 Kuadran) ----
+    tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
+    tft.setTextFont(4);
+
+    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS1);
+    tft.drawString(buf, 20, 65, 4);
+
+    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS2);
+    tft.drawString(buf, 170, 65, 4);
+
+    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS3);
+    tft.drawString(buf, 20, 110, 4);
+
+    tft.setTextColor(WARNA_KUNING, WARNA_KARTU);
+    snprintf(buf, sizeof(buf), "%4.0f RPM", rotorRPM);
+    tft.drawString(buf, 170, 110, 4);
+  }
+}
+
+// Dipanggil tiap 2 detik: update zona bawah (Baterai & Relay)
+void updateBaterauRelay() {
+  char buf[32];
+
+  uint16_t warnaBat = WARNA_HIJAU;
+  if (persenBaterai <= 20) warnaBat = WARNA_MERAH;
+  else if (persenBaterai <= 50) warnaBat = WARNA_KUNING;
+
+  // --- 1. Indikator Visual Baterai (Isi dalam kotak) ---
+  int fillWidth = (persenBaterai / 100.0) * 56; 
+  if (fillWidth < 0) fillWidth = 0;
+  if (fillWidth > 56) fillWidth = 56;
+  
+  // Gambar isinya
+  tft.fillRoundRect(17, 182, fillWidth, 26, 2, warnaBat);
+  // Hapus sisa area kosong dalam baterai (menghindari tumpukan gambar lama)
+  if (fillWidth < 56) {
+    tft.fillRect(17 + fillWidth, 182, 56 - fillWidth, 26, WARNA_KARTU);
+  }
+
+  // --- 2. Teks Persentase & Tegangan Baterai ---
+  tft.setTextFont(4);
+  tft.setTextColor(warnaBat, WARNA_KARTU);
+  snprintf(buf, sizeof(buf), "%3d%%", (int)persenBaterai);
+  tft.drawString(buf, 85, 185, 4);
+
+  tft.setTextFont(2);
+  tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
+  snprintf(buf, sizeof(buf), "%5.1f V", teganganBaterai);
+  tft.drawString(buf, 140, 185, 2);
+
+  // Status teks baterai (dengan padding spasi agar tulisan lama tertimpa)
+  tft.setTextColor(warnaBat, WARNA_KARTU);
+  snprintf(buf, sizeof(buf), "%-10s", statusBaterai.c_str());
+  tft.drawString(buf, 85, 210, 2);
+
+  // --- 3. Badge Modern Relay ---
+  uint16_t warnaRelay = statusRelay ? WARNA_HIJAU : WARNA_MERAH;
+  const char* teksRelay = statusRelay ? "ON" : "OFF";
+  
+  // Kotak Badge
+  tft.fillRoundRect(205, 175, 95, 45, 8, warnaRelay);
+  tft.setTextColor(TFT_BLACK, warnaRelay); // Teks hitam diatas warna terang
+  tft.drawCentreString(teksRelay, 252, 187, 4);
 }

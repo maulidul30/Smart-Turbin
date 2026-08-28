@@ -46,8 +46,31 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
     });
   }
 
-  // NOTE: didUpdateWidget sengaja dihapus — _slotLokal adalah source of truth
-  // selama user di tab jadwal. MQTT data stale ga boleh timpa perubahan lokal.
+  @override
+  void didUpdateWidget(HistoryJadwalScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final jadwalLamaAktif = _hanyaAktif(oldWidget.jadwalSaatIni);
+    final jadwalBaruAktif = _hanyaAktif(widget.jadwalSaatIni);
+
+    // Helper: convert list jadwal ke string untuk comparison
+    String _toComparable(List<JadwalSlot> slots) {
+      return slots.map((s) => '${s.mulai}|${s.selesai}|${s.aktif}').join(',');
+    }
+
+    final slotLokalStr = _toComparable(_slotLokal);
+    final jadwalLamaStr = _toComparable(jadwalLamaAktif);
+    final jadwalBaruStr = _toComparable(jadwalBaruAktif);
+
+    // Update dari ESP jika:
+    // 1. _slotLokal kosong (app restart case), ATAU
+    // 2. Jadwal dari ESP berubah DAN tidak ada edit lokal (realtime sync case)
+    if (_slotLokal.isEmpty ||
+        (jadwalBaruStr != jadwalLamaStr && slotLokalStr == jadwalLamaStr)) {
+      setState(() {
+        _slotLokal = jadwalBaruAktif;
+      });
+    }
+  }
   // Saat user pindah tab dan balik, widget di IndexedStack tetap hidup, jadi
   // _slotLokal persist. Kalo ESP reset, user refresh manual lewat reload.
 

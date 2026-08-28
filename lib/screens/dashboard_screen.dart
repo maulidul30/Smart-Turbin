@@ -118,12 +118,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           }
         }
         if (_pendingJadwal) {
-          if (data.jadwal.isNotEmpty) {
-            _pendingJadwal = false;
-            // Jadwal confirmed — pake data ESP langsung
-            _data = data;
-            return;
-          }
+          // FIXED: Terima jadwal apapun dari ESP, termasuk array kosong
+          _pendingJadwal = false;
+          _data = data;
+          return;
         }
 
         if (relayConfirmed) {
@@ -142,6 +140,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             anginS2: data.anginS2,
             anginS3: data.anginS3,
             rotorRpm: data.rotorRpm,
+            // FIXED: Selalu sinkron jadwal dari ESP
+            jadwal: data.jadwal,
           );
         }
       } else {
