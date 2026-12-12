@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Dibutuhkan untuk koneksi MQTT ke broker & Firebase. Tanpa ini Android
+         memblokir semua socket jaringan → dashboard tampil Offline walau internet jalan. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
-        android:label="smart_turbin_app"
+        android:label="Smart Turbin"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -127,24 +127,37 @@ const float BATTERY_CURVE_V[] = {11.31, 11.58, 11.75, 11.90, 12.06, 12.20, 12.32
 const int   BATTERY_CURVE_P[] = {   0,    10,    20,    30,    40,    50,    60,    70,    80,   100};
 const int   BATTERY_CURVE_N = sizeof(BATTERY_CURVE_P) / sizeof(int);
 
-// ================= RELAY: MODE, JADWAL, HISTORY =================
+// ================= RELAY: MODE, JADWAL (dengan TANGGAL), HISTORY =================
 // relayMode: 0 = AUTO (ikut jadwal), 1 = MANUAL ON, 2 = MANUAL OFF
 int relayMode = 0;
 bool statusRelay = false;
 
 struct JadwalRelay {
+  uint16_t tahunMulai;
+  uint8_t bulanMulai;
+  uint8_t hariMulai;
   uint8_t jamMulai;
   uint8_t menitMulai;
+  uint16_t tahunSelesai;
+  uint8_t bulanSelesai;
+  uint8_t hariSelesai;
   uint8_t jamSelesai;
   uint8_t menitSelesai;
   bool aktif;
 };
 
-#define JUMLAH_SLOT_JADWAL 3
+#define JUMLAH_SLOT_JADWAL 10
 JadwalRelay jadwal[JUMLAH_SLOT_JADWAL] = {
-  {6, 0, 9, 0, true},    // slot 1: 06:00 - 09:00
-  {17, 0, 21, 0, true},  // slot 2: 17:00 - 21:00
-  {0, 0, 0, 0, false}    // slot 3: kosong / nonaktif
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},            // slot 1-10: kosong / nonaktif
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false},
+  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false}
 };
 
 // History relay TIDAK disimpan di RAM ESP32 - langsung dikirim ke Firebase
@@ -186,6 +199,30 @@ bool waktuSekarangJamMenit(int &jam, int &menit) {
   return false; // NTP gagal DAN RTC tidak tersedia
 }
 
+// Ambil tanggal & jam LENGKAP sekarang (lokal/WIB): NTP dulu, RTC cadangan.
+// Return false jika KEDUANYA tidak tersedia.
+bool waktuSekarangLengkap(int &tahun, int &bulan, int &hari, int &jam, int &menit) {
+  struct tm t;
+  if (getLocalTime(&t, 100)) {
+    tahun = t.tm_year + 1900;
+    bulan = t.tm_mon + 1;
+    hari = t.tm_mday;
+    jam = t.tm_hour;
+    menit = t.tm_min;
+    return true;
+  }
+  if (rtcSiap) {
+    DateTime now = rtc.now();
+    tahun = now.year();
+    bulan = now.month();
+    hari = now.day();
+    jam = now.hour();
+    menit = now.minute();
+    return true;
+  }
+  return false;
+}
+
 // Ambil epoch UTC murni sekarang, untuk field "epoch" history relay.
 // Sama-sama NTP diutamakan, RTC cadangan.
 unsigned long epochUtcSekarang() {
@@ -222,339 +259,24 @@ void IRAM_ATTR isr1() { pulse1++; }
 void IRAM_ATTR isr2() { pulse2++; }
 void IRAM_ATTR isr3() { pulse3++; }
 
-// =====================================================================
-// ============================ FUNGSI INA226 =========================
-// =====================================================================
-// Inisialisasi & kalibrasi kedua sensor - cukup 1 baris per sensor,
-// tidak perlu hitung register/LSB manual lagi.
-void ina226SetupSensor() {
-  if (!ina226Masuk.begin()) {
-    Serial.println("ERROR: INA226 MASUK (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
-  }
-  ina226Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
+// ================= DEKLARASI FUGSI
+void ina226SetupSensor();
+void bacaSensorDaya();
+void hitungStatusBaterai();
+void tulisRelay(bool nyala);
+void catatHistory(bool state, uint8_t mode);
+void setRelay(bool nyala, uint8_t mode);
+bool cekDalamJadwal(int tahunSekarang, int bulanSekarang, int hariSekarang, int jamSekarang, int menitSekarangArg);
+void cekJadwalRelay();
+void simpanJadwal();
+void muatJadwal();
+void mqttCallback(char *topic, byte *payload, unsigned int length);
+void reconnectMQTT();
+float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt);
+void pushToFirebase(const char* deviceId, float avgSpeed, float mGust);
+void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu);
+void publishDataGabungan();
 
-  if (!ina226Keluar.begin()) {
-    Serial.println("ERROR: INA226 KELUAR (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
-  }
-  ina226Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
-}
-
-void bacaSensorDaya() {
-  teganganMasuk = ina226Masuk.getBusVoltage();   // Volt
-  arusMasuk     = ina226Masuk.getCurrent();      // Ampere
-  dayaMasuk     = ina226Masuk.getPower();        // Watt
-
-  teganganKeluar = ina226Keluar.getBusVoltage();
-  arusKeluar     = ina226Keluar.getCurrent();
-  dayaKeluar     = ina226Keluar.getPower();
-
-  hitungStatusBaterai();
-}
-
-
-// =====================================================================
-// ============================ FUNGSI BATERAI ========================
-// =====================================================================
-void hitungStatusBaterai() {
-  // Asumsi: tegangan baterai diwakili oleh sisi KELUAR (baterai -> beban).
-  // Ganti ke teganganMasuk jika topologi wiring-mu berbeda.
-  teganganBaterai = teganganKeluar;
-
-  if (teganganBaterai <= BATTERY_CURVE_V[0]) {
-    persenBaterai = 0;
-  } else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) {
-    persenBaterai = 100;
-  } else {
-    for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
-      if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
-        float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
-        persenBaterai = BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]);
-        break;
-      }
-    }
-  }
-
-  if (persenBaterai >= 90) statusBaterai = "PENUH";
-  else if (persenBaterai >= 50) statusBaterai = "BAIK";
-  else if (persenBaterai >= 20) statusBaterai = "RENDAH";
-  else statusBaterai = "KRITIS";
-}
-
-// =====================================================================
-// ============================ FUNGSI RELAY ==========================
-// =====================================================================
-void tulisRelay(bool nyala) {
-  bool level = RELAY_AKTIF_LOW ? !nyala : nyala;
-  digitalWrite(RELAY_PIN, level ? HIGH : LOW);
-  statusRelay = nyala;
-}
-
-void catatHistory(bool state, uint8_t mode) {
-  // Sebelumnya pakai time(&sekarang) yang bergantung system clock ESP32
-  // (hasil configTime/NTP) -- kalau NTP gagal/offline, nilainya ngaco.
-  // Sekarang pakai RTC DS3231 (tetap akurat walau offline), dan sudah
-  // dikonversi ke UTC murni oleh epochUtcSekarang().
-  unsigned long epochUtc = epochUtcSekarang();
-  kirimHistoryKeFirebase(state, mode, (time_t)epochUtc);
-}
-
-void setRelay(bool nyala, uint8_t mode) {
-  if (statusRelay != nyala) {
-    tulisRelay(nyala);
-    catatHistory(nyala, mode);
-    Serial.printf("Relay -> %s (mode=%s)\n", nyala ? "ON" : "OFF", mode == 1 ? "MANUAL" : "AUTO");
-    publishDataGabungan(); // langsung publish supaya dashboard tahu perubahan tanpa nunggu siklus 2 detik
-  }
-}
-
-// Cek apakah waktu sekarang (jam:menit, LOKAL/WIB) berada di dalam salah
-// satu slot jadwal. Parameter jam/menit sekarang diambil dari RTC (lihat
-// cekJadwalRelay()), bukan lagi dari struct tm hasil NTP.
-bool cekDalamJadwal(int jamSekarang, int menitSekarangArg) {
-  int menitSekarang = jamSekarang * 60 + menitSekarangArg;
-  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
-    if (!jadwal[i].aktif) continue;
-    int mulai = jadwal[i].jamMulai * 60 + jadwal[i].menitMulai;
-    int selesai = jadwal[i].jamSelesai * 60 + jadwal[i].menitSelesai;
-    if (mulai == selesai) continue; // slot kosong
-
-    if (mulai < selesai) {
-      // Slot normal dalam 1 hari, misal 06:00 - 09:00
-      if (menitSekarang >= mulai && menitSekarang < selesai) return true;
-    } else {
-      // Slot melewati tengah malam, misal 22:00 - 05:00
-      if (menitSekarang >= mulai || menitSekarang < selesai) return true;
-    }
-  }
-  return false;
-}
-
-void cekJadwalRelay() {
-  if (relayMode != 0) return; // hanya berlaku kalau mode AUTO
-
-  int jam, menit;
-  if (!waktuSekarangJamMenit(jam, menit)) {
-    Serial.println("Waktu tidak tersedia (NTP gagal & RTC tidak terdeteksi), jadwal dilewati.");
-    return;
-  }
-
-  bool harusNyala = cekDalamJadwal(jam, menit);
-  setRelay(harusNyala, 0);
-}
-
-// =====================================================================
-// ==================== SIMPAN / MUAT JADWAL (NVS) ====================
-// =====================================================================
-void simpanJadwal() {
-  preferensi.begin("relay-cfg", false);
-  preferensi.putBytes("jadwal", jadwal, sizeof(jadwal));
-  preferensi.putInt("mode", relayMode);
-  preferensi.end();
-}
-
-void muatJadwal() {
-  preferensi.begin("relay-cfg", true);
-  if (preferensi.isKey("jadwal")) {
-    preferensi.getBytes("jadwal", jadwal, sizeof(jadwal));
-  }
-  if (preferensi.isKey("mode")) {
-    relayMode = preferensi.getInt("mode", 0);
-  }
-  preferensi.end();
-}
-
-// =====================================================================
-// ============================ FUNGSI MQTT ============================
-// =====================================================================
-
-// Terima perintah manual relay: payload "ON" / "OFF" / "AUTO"
-void mqttCallback(char *topic, byte *payload, unsigned int length) {
-  String pesan;
-  for (unsigned int i = 0; i < length; i++) pesan += (char)payload[i];
-  pesan.trim();
-  pesan.toUpperCase();
-
-  String t = String(topic);
-
-  if (t == String(TOPIK_DASAR) + "relay/set") {
-    if (pesan == "ON") {
-      relayMode = 1;
-      setRelay(true, 1);
-    } else if (pesan == "OFF") {
-      relayMode = 2;
-      setRelay(false, 1);
-    } else if (pesan == "AUTO") {
-      relayMode = 0;
-      cekJadwalRelay();
-    }
-    simpanJadwal();
-  }
-  else if (t == String(TOPIK_DASAR) + "relay/jadwal/set") {
-    // Contoh payload JSON:
-    // [{"mulai":"06:00","selesai":"09:00","aktif":true}, {"mulai":"17:00","selesai":"21:00","aktif":true}]
-    StaticJsonDocument<512> doc;
-    DeserializationError err = deserializeJson(doc, pesan);
-    if (!err && doc.is<JsonArray>()) {
-      JsonArray arr = doc.as<JsonArray>();
-      int idx = 0;
-      for (JsonObject obj : arr) {
-        if (idx >= JUMLAH_SLOT_JADWAL) break;
-        String mulai = obj["mulai"].as<String>();
-        String selesai = obj["selesai"].as<String>();
-        jadwal[idx].jamMulai   = mulai.substring(0, 2).toInt();
-        jadwal[idx].menitMulai = mulai.substring(3, 5).toInt();
-        jadwal[idx].jamSelesai   = selesai.substring(0, 2).toInt();
-        jadwal[idx].menitSelesai = selesai.substring(3, 5).toInt();
-        jadwal[idx].aktif = obj["aktif"] | true;
-        idx++;
-      }
-      simpanJadwal();
-      Serial.println("Jadwal relay diperbarui.");
-    } else {
-      Serial.println("Format JSON jadwal tidak valid.");
-    }
-  }
-}
-
-void reconnectMQTT() {
-  // Non-blocking retry: tanpa jeda ini, selama MQTT gagal konek, loop() akan
-  // memanggil mqtt.connect() di SETIAP iterasi (ratusan kali/detik) sehingga
-  // membanjiri broker dan bikin loop lain (baca sensor dst) ikut tersendat.
-  static unsigned long lastMqttRetry = 0;
-  if (millis() - lastMqttRetry < 5000) return;
-  lastMqttRetry = millis();
-
-  Serial.print("Mencoba koneksi MQTT...");
-  String clientId = "TURBIN-ESP32-" + WiFi.macAddress();
-  clientId.replace(":", "");
-  if (mqtt.connect(clientId.c_str())) {
-    Serial.println("Terhubung!");
-    mqtt.subscribe((String(TOPIK_DASAR) + "relay/set").c_str());
-    mqtt.subscribe((String(TOPIK_DASAR) + "relay/jadwal/set").c_str());
-    publishDataGabungan();
-  } else {
-    Serial.print("Gagal, rc=");
-    Serial.println(mqtt.state());
-  }
-}
-
-// =====================================================================
-// ========================= FUNGSI KALKULASI ANGIN ====================
-// =====================================================================
-float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt) {
-  float speedRaw = 0;
-  if (pulsa > 0 && dt > 0) {
-    float rps = ((float)pulsa / JUMLAH_CELAH) / dt;
-    speedRaw = (3.9301 * rps) - 13.0285;
-    if (speedRaw < 0) speedRaw = 0;
-  }
-
-  if (pulsa == 0) {
-    filteredVal = 0;
-  } else {
-    filteredVal = alpha * speedRaw + (1.0 - alpha) * filteredVal;
-  }
-  return filteredVal;
-}
-
-// =====================================================================
-// ============================ FIREBASE (REST) ========================
-// =====================================================================
-void pushToFirebase(const char* deviceId, float avgSpeed, float mGust) {
-  if (WiFi.status() != WL_CONNECTED) return;
-  HTTPClient http;
-  String url = String(FIREBASE_HOST) + "telemetry/" + String(deviceId) + ".json";
-
-  http.begin(secureClient, url);
-  http.addHeader("Content-Type", "application/json");
-
-  String payload = "{\"avg\":" + String(avgSpeed, 2) +
-                    ",\"max\":" + String(mGust, 2) +
-                    ",\"ts\":{\".sv\":\"timestamp\"}}";
-
-  int httpResponseCode = http.POST(payload);
-  if (httpResponseCode > 0) {
-    Serial.printf("Firebase Sukses [%s]: %d\n", deviceId, httpResponseCode);
-  } else {
-    Serial.printf("Firebase Gagal [%s]: %s\n", deviceId, http.errorToString(httpResponseCode).c_str());
-  }
-  http.end();
-}
-
-void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu) {
-  if (WiFi.status() != WL_CONNECTED) return;
-  HTTPClient http;
-  String url = String(FIREBASE_HOST) + "history/relay.json";
-
-  http.begin(secureClient, url);
-  http.addHeader("Content-Type", "application/json");
-
-  String payload = "{\"aksi\":\"" + String(state ? "ON" : "OFF") + "\"" +
-                    ",\"mode\":\"" + String(mode == 1 ? "MANUAL" : "AUTO") + "\"" +
-                    ",\"epoch\":" + String((unsigned long)waktu) +
-                    ",\"ts\":{\".sv\":\"timestamp\"}}";
-
-  int httpResponseCode = http.POST(payload); // POST -> Firebase auto-generate push key
-  if (httpResponseCode <= 0) {
-    Serial.printf("Firebase Gagal (history): %s\n", http.errorToString(httpResponseCode).c_str());
-  }
-  http.end();
-}
-
-// =====================================================================
-// ================= MQTT: DATA GABUNGAN (turbin/data) ==================
-// =====================================================================
-// Semua data monitoring realtime (angin, daya masuk/keluar, baterai, relay)
-// digabung jadi SATU topik JSON, retained, supaya dashboard cukup subscribe
-// 1 topik dan langsung dapat state terakhir saat reconnect.
-void publishDataGabungan() {
-  StaticJsonDocument<1024> doc;
-
-  JsonObject angin = doc.createNestedObject("angin");
-  angin["s1"] = anginS1;
-  angin["s2"] = anginS2;
-  angin["s3"] = anginS3;
-
-  JsonObject daya = doc.createNestedObject("daya");
-  JsonObject masuk = daya.createNestedObject("masuk");
-  masuk["v"] = teganganMasuk;
-  masuk["i"] = arusMasuk;
-  masuk["p"] = dayaMasuk;
-  JsonObject keluar = daya.createNestedObject("keluar");
-  keluar["v"] = teganganKeluar;
-  keluar["i"] = arusKeluar;
-  keluar["p"] = dayaKeluar;
-
-  JsonObject baterai = doc.createNestedObject("baterai");
-  baterai["v"] = teganganBaterai;
-  baterai["persen"] = persenBaterai;
-  baterai["status"] = statusBaterai;
-
-  JsonObject relay = doc.createNestedObject("relay");
-  relay["status"] = statusRelay ? "ON" : "OFF";
-  relay["mode"] = relayMode == 0 ? "AUTO" : (relayMode == 1 ? "MANUAL_ON" : "MANUAL_OFF");
-
-  // Jadwal ikut dipublish (read-back) supaya app bisa menampilkan jadwal
-  // aktual yang tersimpan di device, bukan cuma bisa "set" tanpa lihat hasil.
-  JsonArray jadwalArr = doc.createNestedArray("jadwal");
-  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
-    JsonObject slot = jadwalArr.createNestedObject();
-    char mulaiBuf[6], selesaiBuf[6];
-    snprintf(mulaiBuf, sizeof(mulaiBuf), "%02d:%02d", jadwal[i].jamMulai, jadwal[i].menitMulai);
-    snprintf(selesaiBuf, sizeof(selesaiBuf), "%02d:%02d", jadwal[i].jamSelesai, jadwal[i].menitSelesai);
-    slot["mulai"] = mulaiBuf;
-    slot["selesai"] = selesaiBuf;
-    slot["aktif"] = jadwal[i].aktif;
-  }
-
-  char buf[900];
-  size_t len = serializeJson(doc, buf, sizeof(buf));
-
-  String topik = String(TOPIK_DASAR) + "data";
-  if (!mqtt.publish(topik.c_str(), (const uint8_t*)buf, len, true)) { // retained
-    Serial.println("WARNING: publish turbin/data gagal (cek MQTT buffer size / koneksi).");
-  }
-}
 
 // =====================================================================
 // ================================ SETUP ==============================
@@ -632,6 +354,14 @@ void setup() {
 
   // ---- Muat konfigurasi relay tersimpan ----
   muatJadwal();
+  // DEBUG SEMENTARA — hapus setelah masalah selesai
+  // Serial.println("=== ISI JADWAL SETELAH MUAT DARI NVS ===");
+  // for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+  //   Serial.printf("Slot %d: aktif=%d | mulai=%04d-%02d-%02d %02d:%02d | selesai=%04d-%02d-%02d %02d:%02d\n",
+  //     i, jadwal[i].aktif,
+  //     jadwal[i].tahunMulai, jadwal[i].bulanMulai, jadwal[i].hariMulai, jadwal[i].jamMulai, jadwal[i].menitMulai,
+  //     jadwal[i].tahunSelesai, jadwal[i].bulanSelesai, jadwal[i].hariSelesai, jadwal[i].jamSelesai, jadwal[i].menitSelesai);
+  // }
 }
 
 // =====================================================================
@@ -725,5 +455,405 @@ void loop() {
       max1 = 0; max2 = 0; max3 = 0;
       readCountAngin = 0;
     }
+  }
+}
+
+// =====================================================================
+// ============================ FUNGSI INA226 =========================
+// =====================================================================
+// Inisialisasi & kalibrasi kedua sensor - cukup 1 baris per sensor,
+// tidak perlu hitung register/LSB manual lagi.
+void ina226SetupSensor() {
+  if (!ina226Masuk.begin()) {
+    Serial.println("ERROR: INA226 MASUK (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
+  }
+  ina226Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
+
+  if (!ina226Keluar.begin()) {
+    Serial.println("ERROR: INA226 KELUAR (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
+  }
+  ina226Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
+}
+
+void bacaSensorDaya() {
+  teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
+  arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
+  dayaMasuk     = 3.6;//ina226Masuk.getPower();        // Watt
+
+  teganganKeluar = 12.50;//ina226Keluar.getBusVoltage();
+  arusKeluar     = 2.31;//ina226Keluar.getCurrent();
+  dayaKeluar     = 3.4;//ina226Keluar.getPower();
+
+  hitungStatusBaterai();
+}
+
+
+// =====================================================================
+// ============================ FUNGSI BATERAI ========================
+// =====================================================================
+void hitungStatusBaterai() {
+  // Asumsi: tegangan baterai diwakili oleh sisi KELUAR (baterai -> beban).
+  // Ganti ke teganganMasuk jika topologi wiring-mu berbeda.
+  teganganBaterai = teganganKeluar;
+
+  if (teganganBaterai <= BATTERY_CURVE_V[0]) {
+    persenBaterai = 0;
+  } else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) {
+    persenBaterai = 100;
+  } else {
+    for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
+      if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
+        float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
+        persenBaterai = BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]);
+        break;
+      }
+    }
+  }
+
+  if (persenBaterai >= 90) statusBaterai = "PENUH";
+  else if (persenBaterai >= 50) statusBaterai = "BAIK";
+  else if (persenBaterai >= 20) statusBaterai = "RENDAH";
+  else statusBaterai = "KRITIS";
+}
+
+// =====================================================================
+// ============================ FUNGSI RELAY ==========================
+// =====================================================================
+void tulisRelay(bool nyala) {
+  bool level = RELAY_AKTIF_LOW ? !nyala : nyala;
+  digitalWrite(RELAY_PIN, level ? HIGH : LOW);
+  statusRelay = nyala;
+}
+
+void catatHistory(bool state, uint8_t mode) {
+  // Sebelumnya pakai time(&sekarang) yang bergantung system clock ESP32
+  // (hasil configTime/NTP) -- kalau NTP gagal/offline, nilainya ngaco.
+  // Sekarang pakai RTC DS3231 (tetap akurat walau offline), dan sudah
+  // dikonversi ke UTC murni oleh epochUtcSekarang().
+  unsigned long epochUtc = epochUtcSekarang();
+  kirimHistoryKeFirebase(state, mode, (time_t)epochUtc);
+}
+
+void setRelay(bool nyala, uint8_t mode) {
+  if (statusRelay != nyala) {
+    tulisRelay(nyala);
+    catatHistory(nyala, mode);
+    Serial.printf("Relay -> %s (mode=%s)\n", nyala ? "ON" : "OFF", mode == 1 ? "MANUAL" : "AUTO");
+    publishDataGabungan(); // langsung publish supaya dashboard tahu perubahan tanpa nunggu siklus 2 detik
+  }
+}
+
+// Cek apakah waktu sekarang (tanggal + jam:menit, LOKAL/WIB) berada di dalam salah
+// satu slot jadwal. Sekarang mendukung perbandingan TANGGAL penuh.
+bool cekDalamJadwal(int tahunSekarang, int bulanSekarang, int hariSekarang, int jamSekarang, int menitSekarangArg) {
+  unsigned long menitSekarang = ((unsigned long)(tahunSekarang * 365 + bulanSekarang * 30 + hariSekarang)) * 1440 + jamSekarang * 60 + menitSekarangArg;
+  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+    if (!jadwal[i].aktif) continue;
+    unsigned long mulai = ((unsigned long)(jadwal[i].tahunMulai * 365 + jadwal[i].bulanMulai * 30 + jadwal[i].hariMulai)) * 1440
+                          + jadwal[i].jamMulai * 60 + jadwal[i].menitMulai;
+    unsigned long selesai = ((unsigned long)(jadwal[i].tahunSelesai * 365 + jadwal[i].bulanSelesai * 30 + jadwal[i].hariSelesai)) * 1440
+                           + jadwal[i].jamSelesai * 60 + jadwal[i].menitSelesai;
+    if (mulai == selesai) continue; // slot kosong
+
+    if (mulai < selesai) {
+      if (menitSekarang >= mulai && menitSekarang < selesai) return true;
+    } else {
+      // Melewati tengah malam (jarang dengan tanggal, tapi tetap support)
+      if (menitSekarang >= mulai || menitSekarang < selesai) return true;
+    }
+  }
+  return false;
+}
+
+void cekJadwalRelay() {
+  if (relayMode != 0) return; // hanya berlaku kalau mode AUTO
+
+  int tahun, bulan, hari, jam, menit;
+  if (!waktuSekarangLengkap(tahun, bulan, hari, jam, menit)) {
+    Serial.println("Waktu tidak tersedia (NTP gagal & RTC tidak terdeteksi), jadwal dilewati.");
+    return;
+  }
+
+  bool harusNyala = cekDalamJadwal(tahun, bulan, hari, jam, menit);
+  setRelay(harusNyala, 0);
+}
+
+//   bool harusNyala = cekDalamJadwal(jam, menit);
+//   setRelay(harusNyala, 0);
+// }
+
+// =====================================================================
+// ==================== SIMPAN / MUAT JADWAL (NVS) ====================
+// =====================================================================
+void simpanJadwal() {
+  preferensi.begin("relay-cfg", false);
+  preferensi.putBytes("jadwal", jadwal, sizeof(jadwal));
+  preferensi.putInt("mode", relayMode);
+  preferensi.end();
+}
+
+void muatJadwal() {
+  preferensi.begin("relay-cfg", true);
+  if (preferensi.isKey("jadwal")) {
+    preferensi.getBytes("jadwal", jadwal, sizeof(jadwal));
+  }
+  if (preferensi.isKey("mode")) {
+    relayMode = preferensi.getInt("mode", 0);
+  }
+  preferensi.end();
+}
+
+// =====================================================================
+// ============================ FUNGSI MQTT ============================
+// =====================================================================
+
+// Terima perintah manual relay: payload "ON" / "OFF" / "AUTO"
+void mqttCallback(char *topic, byte *payload, unsigned int length) {
+  String pesan;
+  for (unsigned int i = 0; i < length; i++) pesan += (char)payload[i];
+  pesan.trim();
+
+  String t = String(topic);
+
+  if (t == String(TOPIK_DASAR) + "relay/set") {
+    pesan.toUpperCase();
+    if (pesan == "ON") {
+      relayMode = 1;
+      setRelay(true, 1);
+    } else if (pesan == "OFF") {
+      relayMode = 2;
+      setRelay(false, 1);
+    } else if (pesan == "AUTO") {
+      relayMode = 0;
+      cekJadwalRelay();
+    }
+    simpanJadwal();
+  }
+  else if (t == String(TOPIK_DASAR) + "relay/jadwal/set") {
+    // Contoh payload JSON (dengan tanggal):
+    // [{"mulai":"2026-07-16 06:00","selesai":"2026-07-16 09:00","aktif":true}, ...]
+    // Format lama (tanpa tanggal) juga tetap didukung untuk backward compat:
+    // [{"mulai":"06:00","selesai":"09:00","aktif":true}, ...]
+    StaticJsonDocument<2048> doc;
+    DeserializationError err = deserializeJson(doc, pesan);
+    if (!err && doc.is<JsonArray>()) {
+      JsonArray arr = doc.as<JsonArray>();
+      int idx = 0;
+      for (JsonObject obj : arr) {
+        if (idx >= JUMLAH_SLOT_JADWAL) break;
+        String mulai = obj["mulai"].as<String>();
+        String selesai = obj["selesai"].as<String>();
+
+        // Format baru: "YYYY-MM-DD HH:MM" atau "YYYY-MM-DDTHH:MM"
+        // Format lama (backward compat): "HH:MM" — pakai tanggal 0 (tanpa filter tanggal)
+        if (mulai.length() >= 16 && mulai.indexOf('-') >= 0) {
+          jadwal[idx].tahunMulai  = mulai.substring(0, 4).toInt();
+          jadwal[idx].bulanMulai  = mulai.substring(5, 7).toInt();
+          jadwal[idx].hariMulai   = mulai.substring(8, 10).toInt();
+          jadwal[idx].jamMulai    = mulai.substring(11, 13).toInt();
+          jadwal[idx].menitMulai  = mulai.substring(14, 16).toInt();
+        } else {
+          // Backward compat: tanpa tanggal, set ke 0 (tidak filter tanggal)
+          jadwal[idx].tahunMulai = 0; jadwal[idx].bulanMulai = 0; jadwal[idx].hariMulai = 0;
+          jadwal[idx].jamMulai   = mulai.substring(0, 2).toInt();
+          jadwal[idx].menitMulai = mulai.substring(3, 5).toInt();
+        }
+        if (selesai.length() >= 16 && selesai.indexOf('-') >= 0) {
+          jadwal[idx].tahunSelesai  = selesai.substring(0, 4).toInt();
+          jadwal[idx].bulanSelesai  = selesai.substring(5, 7).toInt();
+          jadwal[idx].hariSelesai   = selesai.substring(8, 10).toInt();
+          jadwal[idx].jamSelesai    = selesai.substring(11, 13).toInt();
+          jadwal[idx].menitSelesai  = selesai.substring(14, 16).toInt();
+        } else {
+          jadwal[idx].tahunSelesai = 0; jadwal[idx].bulanSelesai = 0; jadwal[idx].hariSelesai = 0;
+          jadwal[idx].jamSelesai   = selesai.substring(0, 2).toInt();
+          jadwal[idx].menitSelesai = selesai.substring(3, 5).toInt();
+        }
+        jadwal[idx].aktif = obj["aktif"] | true;
+        idx++;
+      }
+      simpanJadwal();
+      // Langsung cek jadwal agar relay berubah segera (tidak nunggu siklus 15 detik)
+      cekJadwalRelay();
+      Serial.println("Jadwal relay diperbarui.");
+    } else {
+      Serial.println("Format JSON jadwal tidak valid.");
+    }
+  }
+}
+
+void reconnectMQTT() {
+  // Non-blocking retry: tanpa jeda ini, selama MQTT gagal konek, loop() akan
+  // memanggil mqtt.connect() di SETIAP iterasi (ratusan kali/detik) sehingga
+  // membanjiri broker dan bikin loop lain (baca sensor dst) ikut tersendat.
+  static unsigned long lastMqttRetry = 0;
+  if (millis() - lastMqttRetry < 5000) return;
+  lastMqttRetry = millis();
+
+  Serial.print("Mencoba koneksi MQTT...");
+  String clientId = "TURBIN-ESP32-" + WiFi.macAddress();
+  clientId.replace(":", "");
+
+  // LWT (Last Will & Testament): jika ESP32 disconnect mendadak, broker akan
+  // publish "offline" ke topik turbin/status dengan retain=true.
+  // Dashboard Flutter langsung tahu device offline meskipun ESP32 mati total.
+  const char* willTopic = "turbin/status";
+  const char* willPayload = "offline";
+  bool willRetain = true;
+  int willQos = 1;
+
+  if (mqtt.connect(clientId.c_str(), NULL, NULL, willTopic, willQos, willRetain, willPayload)) {
+    Serial.println("Terhubung!");
+    // Publish "online" — broker auto-publish "offline" saat disconnect mendadak
+    mqtt.publish(willTopic, "online", true);
+    mqtt.subscribe((String(TOPIK_DASAR) + "relay/set").c_str());
+    mqtt.subscribe((String(TOPIK_DASAR) + "relay/jadwal/set").c_str());
+    publishDataGabungan();
+  } else {
+    Serial.print("Gagal, rc=");
+    Serial.println(mqtt.state());
+  }
+}
+
+// =====================================================================
+// ========================= FUNGSI KALKULASI ANGIN ====================
+// =====================================================================
+float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt) {
+  float speedRaw = 0;
+  if (pulsa > 0 && dt > 0) {
+    float rps = ((float)pulsa / JUMLAH_CELAH) / dt;
+    speedRaw = (3.9301 * rps) - 13.0285;
+    if (speedRaw < 0) speedRaw = 0;
+  }
+
+  if (pulsa == 0) {
+    filteredVal = 0;
+  } else {
+    filteredVal = alpha * speedRaw + (1.0 - alpha) * filteredVal;
+  }
+  return filteredVal;
+}
+
+// =====================================================================
+// ============================ FIREBASE (REST) ========================
+// =====================================================================
+void pushToFirebase(const char* deviceId, float avgSpeed, float mGust) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  HTTPClient http;
+  String url = String(FIREBASE_HOST) + "telemetry/" + String(deviceId) + ".json";
+
+  http.begin(secureClient, url);
+  http.addHeader("Content-Type", "application/json");
+
+  String payload = "{\"avg\":" + String(avgSpeed, 2) +
+                    ",\"max\":" + String(mGust, 2) +
+                    ",\"ts\":{\".sv\":\"timestamp\"}}";
+
+  int httpResponseCode = http.POST(payload);
+  if (httpResponseCode > 0) {
+    Serial.printf("Firebase Sukses [%s]: %d\n", deviceId, httpResponseCode);
+  } else {
+    Serial.printf("Firebase Gagal [%s]: %s\n", deviceId, http.errorToString(httpResponseCode).c_str());
+  }
+  http.end();
+}
+
+void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.printf("WARNING: WiFi down, history %s tidak terkirim!\n", state ? "ON" : "OFF");
+    return;
+  }
+  HTTPClient http;
+  String url = String(FIREBASE_HOST) + "history/relay.json";
+
+  http.begin(secureClient, url);
+  http.addHeader("Content-Type", "application/json");
+
+  String payload = "{\"aksi\":\"" + String(state ? "ON" : "OFF") + "\"" +
+                    ",\"mode\":\"" + String(mode == 1 ? "MANUAL" : "AUTO") + "\"" +
+                    ",\"epoch\":" + String((unsigned long)waktu) +
+                    ",\"ts\":{\".sv\":\"timestamp\"}}";
+
+  // Retry 3x kalau gagal
+  int httpResponseCode = -1;
+  for (int retry = 0; retry < 3 && httpResponseCode <= 0; retry++) {
+    if (retry > 0) delay(200);
+    httpResponseCode = http.POST(payload);
+  }
+  if (httpResponseCode > 0) {
+    Serial.printf("History %s -> Firebase OK\n", state ? "ON" : "OFF");
+  } else {
+    Serial.printf("Firebase Gagal (history): %s\n", http.errorToString(httpResponseCode).c_str());
+  }
+  http.end();
+}
+
+// =====================================================================
+// ================= MQTT: DATA GABUNGAN (turbin/data) ==================
+// =====================================================================
+// Semua data monitoring realtime (angin, daya masuk/keluar, baterai, relay)
+// digabung jadi SATU topik JSON, retained, supaya dashboard cukup subscribe
+// 1 topik dan langsung dapat state terakhir saat reconnect.
+void publishDataGabungan() {
+  StaticJsonDocument<2048> doc;
+
+  JsonObject angin = doc.createNestedObject("angin");
+  angin["s1"] = anginS1;
+  angin["s2"] = anginS2;
+  angin["s3"] = anginS3;
+
+  JsonObject daya = doc.createNestedObject("daya");
+  JsonObject masuk = daya.createNestedObject("masuk");
+  masuk["v"] = teganganMasuk;
+  masuk["i"] = arusMasuk;
+  masuk["p"] = dayaMasuk;
+  JsonObject keluar = daya.createNestedObject("keluar");
+  keluar["v"] = teganganKeluar;
+  keluar["i"] = arusKeluar;
+  keluar["p"] = dayaKeluar;
+
+  JsonObject baterai = doc.createNestedObject("baterai");
+  baterai["v"] = teganganBaterai;
+  baterai["persen"] = persenBaterai;
+  baterai["status"] = statusBaterai;
+
+  JsonObject relay = doc.createNestedObject("relay");
+  relay["status"] = statusRelay ? "ON" : "OFF";
+  relay["mode"] = relayMode == 0 ? "AUTO" : (relayMode == 1 ? "MANUAL_ON" : "MANUAL_OFF");
+
+  // Jadwal ikut dipublish (read-back) supaya app bisa menampilkan jadwal
+  // aktual yang tersimpan di device, bukan cuma bisa "set" tanpa lihat hasil.
+  // Format: "mulai":"2026-07-16 06:00", "selesai":"2026-07-16 09:00"
+  // Backward compat: jika tahun=0, kirim "HH:MM" saja (tanpa tanggal)
+  JsonArray jadwalArr = doc.createNestedArray("jadwal");
+  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
+    JsonObject slot = jadwalArr.createNestedObject();
+    if (jadwal[i].tahunMulai > 0) {
+      char mulaiBuf[20], selesaiBuf[20];
+      snprintf(mulaiBuf, sizeof(mulaiBuf), "%04d-%02d-%02d %02d:%02d",
+               jadwal[i].tahunMulai, jadwal[i].bulanMulai, jadwal[i].hariMulai,
+               jadwal[i].jamMulai, jadwal[i].menitMulai);
+      snprintf(selesaiBuf, sizeof(selesaiBuf), "%04d-%02d-%02d %02d:%02d",
+               jadwal[i].tahunSelesai, jadwal[i].bulanSelesai, jadwal[i].hariSelesai,
+               jadwal[i].jamSelesai, jadwal[i].menitSelesai);
+      slot["mulai"] = mulaiBuf;
+      slot["selesai"] = selesaiBuf;
+    } else {
+      // Backward compat: tanpa tanggal
+      char mulaiBuf[6], selesaiBuf[6];
+      snprintf(mulaiBuf, sizeof(mulaiBuf), "%02d:%02d", jadwal[i].jamMulai, jadwal[i].menitMulai);
+      snprintf(selesaiBuf, sizeof(selesaiBuf), "%02d:%02d", jadwal[i].jamSelesai, jadwal[i].menitSelesai);
+      slot["mulai"] = mulaiBuf;
+      slot["selesai"] = selesaiBuf;
+    }
+    slot["aktif"] = jadwal[i].aktif;
+  }
+
+  char buf[900];
+  size_t len = serializeJson(doc, buf, sizeof(buf));
+
+  String topik = String(TOPIK_DASAR) + "data";
+  if (!mqtt.publish(topik.c_str(), (const uint8_t*)buf, len, true)) { // retained
+    Serial.println("WARNING: publish turbin/data gagal (cek MQTT buffer size / koneksi).");
   }
 }

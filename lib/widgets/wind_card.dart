@@ -17,7 +17,7 @@ class WindCard extends StatelessWidget {
           Text(label, style: TextStyle(color: txtSec, fontSize: 13)),
           const SizedBox(height: 6),
           Text(
-            nilai.toStringAsFixed(1),
+            nilai.toStringAsFixed(2),
             style: TextStyle(
                 color: txtPrimary,
                 fontSize: 22,
@@ -45,7 +45,7 @@ class WindCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.accentGreen.withOpacity(0.12),
+                    color: AppColors.accentGreen.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Icon(Icons.air, color: AppColors.accentGreen, size: 20),

@@ -53,6 +53,11 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 
+# pony: set firebase_cpp_sdk_dir env sebelum plugin load firebase_core
+if(EXISTS "${CMAKE_BINARY_DIR}/extracted/firebase_cpp_sdk_windows/CMakeLists.txt")
+  set(ENV{FIREBASE_CPP_SDK_DIR} "${CMAKE_BINARY_DIR}/extracted/firebase_cpp_sdk_windows")
+endif()
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

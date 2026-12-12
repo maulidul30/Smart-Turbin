@@ -12,9 +12,12 @@ enum MetrikGrafik {
   arusKeluar('Arus Keluar (Beban)'),
   dayaKeluar('Power Keluar (Beban)'),
   teganganBaterai('Tegangan Baterai'),
+  arusBaterai('Arus Baterai'),
+  dayaBaterai('Power Baterai'),
   anginS1('Angin Sensor 1'),
   anginS2('Angin Sensor 2'),
-  anginS3('Angin Sensor 3');
+  anginS3('Angin Sensor 3'),
+  rotorRpm('Rotor RPM');
 
   final String label;
   const MetrikGrafik(this.label);
@@ -24,12 +27,14 @@ class MonitoringChart extends StatelessWidget {
   final MetrikGrafik metrikTerpilih;
   final ValueChanged<MetrikGrafik> onMetrikChanged;
   final List<double> dataPoints;
+  final double height;
 
   const MonitoringChart({
     super.key,
     required this.metrikTerpilih,
     required this.onMetrikChanged,
     required this.dataPoints,
+    this.height = 220,
   });
 
   @override
@@ -39,8 +44,8 @@ class MonitoringChart extends StatelessWidget {
     final txtSec = dark ? AppColors.textSecondary : AppColors.textSecondaryLight;
     final dropdownBg = dark ? AppColors.cardDarkAlt : const Color(0xFFEDF2F7);
     final gridColor = dark
-        ? Colors.white.withOpacity(0.06)
-        : Colors.black.withOpacity(0.06);
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.06);
 
     final spots = <FlSpot>[
       for (int i = 0; i < dataPoints.length; i++) FlSpot(i.toDouble(), dataPoints[i]),
@@ -48,6 +53,52 @@ class MonitoringChart extends StatelessWidget {
     final maxY = dataPoints.isEmpty
         ? 10.0
         : (dataPoints.reduce((a, b) => a > b ? a : b) * 1.2).clamp(1, double.infinity);
+
+    String satuan() {
+      switch (metrikTerpilih) {
+        case MetrikGrafik.teganganMasuk:
+        case MetrikGrafik.teganganKeluar:
+        case MetrikGrafik.teganganBaterai:
+          return 'V';
+        case MetrikGrafik.arusMasuk:
+        case MetrikGrafik.arusKeluar:
+        case MetrikGrafik.arusBaterai:
+          return 'A';
+        case MetrikGrafik.dayaMasukM:
+        case MetrikGrafik.dayaKeluar:
+        case MetrikGrafik.dayaBaterai:
+          return 'W';
+        case MetrikGrafik.anginS1:
+        case MetrikGrafik.anginS2:
+        case MetrikGrafik.anginS3:
+          return 'm/s';
+        case MetrikGrafik.rotorRpm:
+          return 'RPM';
+      }
+    }
+
+    int presisi() {
+      switch (metrikTerpilih) {
+        case MetrikGrafik.teganganMasuk:
+        case MetrikGrafik.teganganKeluar:
+        case MetrikGrafik.teganganBaterai:
+          return 1; // XX.X V
+        case MetrikGrafik.arusMasuk:
+        case MetrikGrafik.arusKeluar:
+        case MetrikGrafik.arusBaterai:
+          return 2; // X.XX A
+        case MetrikGrafik.dayaMasukM:
+        case MetrikGrafik.dayaKeluar:
+        case MetrikGrafik.dayaBaterai:
+          return 0; // XXX W
+        case MetrikGrafik.anginS1:
+        case MetrikGrafik.anginS2:
+        case MetrikGrafik.anginS3:
+          return 2; // X.XX m/s
+        case MetrikGrafik.rotorRpm:
+          return 0; // XXX RPM
+      }
+    }
 
     return Card(
       child: Padding(
@@ -60,7 +111,7 @@ class MonitoringChart extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.accentGreen.withOpacity(0.12),
+                    color: AppColors.accentGreen.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Icon(Icons.show_chart, color: AppColors.accentGreen, size: 20),
@@ -102,8 +153,8 @@ class MonitoringChart extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             SizedBox(
-              height: 220,
-              child: dataPoints.isEmpty
+              height: height,
+              child: dataPoints.every((p) => p == 0)
                   ? Center(
                       child: Text('Menunggu data...',
                           style: TextStyle(color: txtSec)),
@@ -124,16 +175,46 @@ class MonitoringChart extends StatelessWidget {
                               sideTitles: SideTitles(showTitles: false)),
                           rightTitles: const AxisTitles(
                               sideTitles: SideTitles(showTitles: false)),
-                          bottomTitles: const AxisTitles(
-                              sideTitles: SideTitles(showTitles: false)),
-                          leftTitles: AxisTitles(
+                          bottomTitles: AxisTitles(
+                            axisNameWidget: Text('Waktu Lalu (1 Titik = 2 Detik)',
+                                style: TextStyle(color: txtSec, fontSize: 10)),
+                            axisNameSize: 18,
                             sideTitles: SideTitles(
                               showTitles: true,
-                              reservedSize: 34,
-                              getTitlesWidget: (v, meta) => Text(
-                                v.toStringAsFixed(0),
-                                style: TextStyle(color: txtSec, fontSize: 10),
-                              ),
+                              reservedSize: 30,
+                              interval: 5,
+                              getTitlesWidget: (v, meta) {
+                                if (dataPoints.isEmpty) return const SizedBox.shrink();
+                                // Titik terakhir = sekarang, ke kiri mundur 2s/titik
+                                final sec = (dataPoints.length - 1 - v) * 2;
+                                if (sec < 0) return const SizedBox.shrink();
+                                final label = sec >= 60
+                                    ? '${sec ~/ 60}m${sec % 60}s'
+                                    : '${sec}s';
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(label,
+                                      style:
+                                          TextStyle(color: txtSec, fontSize: 9)),
+                                );
+                              },
+                            ),
+                          ),
+                          leftTitles: AxisTitles(
+                            axisNameWidget: Text(satuan(),
+                                style: TextStyle(color: txtSec, fontSize: 10)),
+                            axisNameSize: 16,
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 40,
+                              interval: (maxY / 4).clamp(0.01, double.infinity),
+                              getTitlesWidget: (v, meta) {
+                                final p = presisi();
+                                return Text(
+                                  p == 0 ? '${v.toInt()}' : v.toStringAsFixed(p),
+                                  style: TextStyle(color: txtSec, fontSize: 10),
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -147,7 +228,7 @@ class MonitoringChart extends StatelessWidget {
                             dotData: const FlDotData(show: false),
                             belowBarData: BarAreaData(
                               show: true,
-                              color: AppColors.accentGreen.withOpacity(0.12),
+                              color: AppColors.accentGreen.withValues(alpha: 0.12),
                             ),
                           ),
                         ],

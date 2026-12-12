@@ -14,20 +14,36 @@ dependencies:
   # Realtime data & kontrol relay/jadwal -> langsung ke broker MQTT firmware
   mqtt_client: ^10.2.0
 
-  # Histori relay & rekap kecepatan angin 5 menitan
+  # Histori relay & rekap kecepatan angin 5 menitan.
+  # NOTE: pakai RTDB REST API (dart:io) di FirebaseService — plugin
+  # firebase_database TIDAK support Windows desktop (MissingPluginException).
   firebase_core: ^2.27.0
-  firebase_database: ^10.4.0
 
   # Grafik monitoring realtime
   fl_chart: ^0.66.2
 
   # Format tanggal/jam
   intl: ^0.19.0
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  image_path: "logo.png"
+  android:
+    generate: true
+    adaptive:
+      foreground: "logo.png"
+      background: "#2196F3"
+  ios:
+    generate: false
+  windows:
+    generate: true
+    image_path: "logo.png"
 
 flutter:
   uses-material-design: true
