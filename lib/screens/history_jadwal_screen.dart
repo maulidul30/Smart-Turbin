@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../models/turbin_data.dart';
-import '../services/firebase_service.dart';
+import '../services/multi_firebase_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
 
 const int _kMaxSlot = 10; // HARUS sinkron dengan JUMLAH_SLOT_JADWAL di firmware (10)
 
 class HistoryJadwalScreen extends StatefulWidget {
+  final String deviceId;
   final bool online;
   final bool mqttConnected;
   final bool isDark;
@@ -18,6 +21,7 @@ class HistoryJadwalScreen extends StatefulWidget {
 
   const HistoryJadwalScreen({
     super.key,
+    required this.deviceId,
     required this.online,
     this.mqttConnected = false,
     required this.isDark,
@@ -31,18 +35,22 @@ class HistoryJadwalScreen extends StatefulWidget {
 }
 
 class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
-  final FirebaseService _fb = FirebaseService();
+  final MultiFirebaseService _fb = MultiFirebaseService();
   bool _tabHistory = true;
 
   late List<JadwalSlot> _slotLokal;
+  late final Timer _kadaluarsaTimer;
 
   @override
   void initState() {
     super.initState();
     _slotLokal = _hanyaAktif(widget.jadwalSaatIni);
-    // Prune history relay otomatis tiap ada data baru (queue FIFO)
-    _fb.historiRelay().listen((_) {
-      _fb.pruneRelayHistory();
+
+    _kadaluarsaTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _slotLokal = _hanyaAktif(_slotLokal);
+      });
     });
   }
 
@@ -52,18 +60,14 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
     final jadwalLamaAktif = _hanyaAktif(oldWidget.jadwalSaatIni);
     final jadwalBaruAktif = _hanyaAktif(widget.jadwalSaatIni);
 
-    // Helper: convert list jadwal ke string untuk comparison
-    String _toComparable(List<JadwalSlot> slots) {
+    String toComparable(List<JadwalSlot> slots) {
       return slots.map((s) => '${s.mulai}|${s.selesai}|${s.aktif}').join(',');
     }
 
-    final slotLokalStr = _toComparable(_slotLokal);
-    final jadwalLamaStr = _toComparable(jadwalLamaAktif);
-    final jadwalBaruStr = _toComparable(jadwalBaruAktif);
+    final slotLokalStr = toComparable(_slotLokal);
+    final jadwalLamaStr = toComparable(jadwalLamaAktif);
+    final jadwalBaruStr = toComparable(jadwalBaruAktif);
 
-    // Update dari ESP jika:
-    // 1. _slotLokal kosong (app restart case), ATAU
-    // 2. Jadwal dari ESP berubah DAN tidak ada edit lokal (realtime sync case)
     if (_slotLokal.isEmpty ||
         (jadwalBaruStr != jadwalLamaStr && slotLokalStr == jadwalLamaStr)) {
       setState(() {
@@ -71,12 +75,21 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
       });
     }
   }
-  // Saat user pindah tab dan balik, widget di IndexedStack tetap hidup, jadi
-  // _slotLokal persist. Kalo ESP reset, user refresh manual lewat reload.
+
+  @override
+  void dispose() {
+    _kadaluarsaTimer.cancel();
+    _fb.dispose();
+    super.dispose();
+  }
 
   List<JadwalSlot> _hanyaAktif(List<JadwalSlot> src) {
     return src
-        .where((s) => s.aktif && s.mulai != '00:00' && s.selesai != '00:00')
+        .where((s) =>
+            s.aktif &&
+            s.mulai != '00:00' &&
+            s.selesai != '00:00' &&
+            !s.sudahKadaluarsa())
         .toList();
   }
 
@@ -144,7 +157,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                           vertical: 12, horizontal: 16),
                       foregroundColor: AppColors.accentGreen,
                       side: BorderSide(
-                          color: AppColors.accentGreen.withOpacity(0.4)),
+                          color: AppColors.accentGreen.withValues(alpha: 0.4)),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10)),
                     ),
@@ -152,7 +165,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                     label: Text(
                       nilai == null
                           ? 'Pilih Tanggal & Jam'
-                          : '${DateFormat('dd MMM HH:mm').format(nilai)}',
+                          : DateFormat('dd MMM HH:mm').format(nilai),
                       style: TextStyle(
                           color: txtPrimary,
                           fontSize: 13,
@@ -204,7 +217,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                     backgroundColor: AppColors.accentGreen,
                     foregroundColor: Colors.black87,
                     disabledBackgroundColor:
-                        AppColors.accentGreen.withOpacity(0.3),
+                        AppColors.accentGreen.withValues(alpha: 0.3),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
                   ),
@@ -314,7 +327,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
   // =========================================================
   Widget _buildHistoryList() {
     return StreamBuilder<List<RelayHistoryItem>>(
-      stream: _fb.historiRelay(),
+      stream: _fb.historiRelay(widget.deviceId),
       builder: (context, snapshot) {
         final dark = widget.isDark;
         final txtPrimary =
@@ -333,7 +346,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: AppColors.accentGreen.withOpacity(0.12),
+                        color: AppColors.accentGreen.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: const Icon(Icons.bolt,
@@ -353,12 +366,12 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Center(
                       child: Text('Gagal memuat riwayat: ${snapshot.error}',
-                          style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                          style: const TextStyle(color: AppColors.danger, fontSize: 13)),
                     ),
                   )
                 else if (!snapshot.hasData)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
                     child: Center(
                         child: CircularProgressIndicator(
                             color: AppColors.accentGreen)),
@@ -437,7 +450,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
             ),
           ),
           Text(formatter.format(item.waktu),
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
         ],
       ),
     );
@@ -465,7 +478,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.accentGreen.withOpacity(0.12),
+                    color: AppColors.accentGreen.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Icon(Icons.schedule,
@@ -480,7 +493,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
                           fontSize: 15,
                           fontWeight: FontWeight.w600)),
                 ),
-                if (bisaTambah)
+                if (bisaTambah && widget.online)
                   TextButton.icon(
                     onPressed: _tambahSlot,
                     icon: const Icon(Icons.add,
@@ -499,6 +512,13 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
               'Maks. $_kMaxSlot jadwal tersimpan di firmware.',
               style: TextStyle(color: txtSec, fontSize: 11),
             ),
+            if (!widget.online) ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Turbin offline — jadwal tidak dapat dikirim.',
+                style: TextStyle(color: AppColors.danger, fontSize: 11),
+              ),
+            ],
             const SizedBox(height: 14),
 
             if (_slotLokal.isEmpty)
@@ -537,7 +557,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: slot.aktif
-              ? AppColors.accentGreen.withOpacity(0.3)
+              ? AppColors.accentGreen.withValues(alpha: 0.3)
               : Colors.transparent,
           width: 1,
         ),
@@ -548,7 +568,7 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
             width: 28,
             height: 28,
             decoration: BoxDecoration(
-              color: AppColors.accentGreen.withOpacity(0.15),
+              color: AppColors.accentGreen.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(8),
             ),
             alignment: Alignment.center,
@@ -574,16 +594,16 @@ class _HistoryJadwalScreenState extends State<HistoryJadwalScreen> {
             ),
           ),
           IconButton(
-            icon: Icon(Icons.edit_outlined,
+            icon: const Icon(Icons.edit_outlined,
                 color: AppColors.accentGreen, size: 20),
             tooltip: 'Edit waktu',
-            onPressed: () => _editWaktuSlot(index, slot),
+            onPressed: widget.online ? () => _editWaktuSlot(index, slot) : null,
           ),
           IconButton(
-            icon: Icon(Icons.delete_outline,
+            icon: const Icon(Icons.delete_outline,
                 color: AppColors.danger, size: 20),
             tooltip: 'Hapus jadwal',
-            onPressed: () => _hapusSlot(index),
+            onPressed: widget.online ? () => _hapusSlot(index) : null,
           ),
         ],
       ),

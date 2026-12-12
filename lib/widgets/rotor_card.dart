@@ -46,7 +46,7 @@ class RotorCard extends StatelessWidget {
                       Text('RPM', style: TextStyle(color: txtSec, fontSize: 13)),
                       const SizedBox(height: 6),
                       Text(
-                        rpm.toStringAsFixed(1),
+                        rpm.toStringAsFixed(2),
                         style: TextStyle(
                             color: txtPrimary,
                             fontSize: 22,

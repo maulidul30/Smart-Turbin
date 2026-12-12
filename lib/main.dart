@@ -2,7 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import 'firebase_options.dart';
-import 'screens/dashboard_screen.dart';
+import 'screens/turbin_list_screen.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -11,7 +11,6 @@ Future<void> main() async {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   } catch (e) {
     print('Firebase init gagal (non-fatal): $e');
-    // Firebase ga kritis — history & telemetry aja yg ilang, MQTT tetap jalan
   }
   runApp(const SmartTurbinApp());
 }
@@ -34,7 +33,7 @@ class _SmartTurbinAppState extends State<SmartTurbinApp> {
       title: 'Smart Turbin',
       debugShowCheckedModeBanner: false,
       theme: _isDark ? buildDarkTheme() : buildLightTheme(),
-      home: DashboardScreen(isDark: _isDark, onToggleTheme: _toggleTheme),
+      home: TurbinListScreen(isDark: _isDark, onToggleTheme: _toggleTheme),
     );
   }
 }

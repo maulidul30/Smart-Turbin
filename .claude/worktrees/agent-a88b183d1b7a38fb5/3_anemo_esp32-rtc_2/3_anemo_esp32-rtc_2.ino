@@ -52,15 +52,11 @@
 #include <PubSubClient.h>
 #include <HTTPClient.h>
 #include <Wire.h>
-#include <INA219.h>
+#include <INA226.h>
 #include <RTClib.h>
 #include <time.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
-#include <SPI.h>
-#include <TFT_eSPI.h>
-
-TFT_eSPI tft = TFT_eSPI();
 
 // ================= FIREBASE =================
 // PASTIKAN diakhiri dengan tanda "/"
@@ -74,9 +70,9 @@ const int   MQTT_PORT   = 1883;
 const char* TOPIK_DASAR = "turbin/";
 
 // ================= PIN ANEMOMETER (disesuaikan ke GPIO ESP32) =================
-#define ANEMO1 33
-#define ANEMO2 32
-#define ANEMO3 35
+#define ANEMO1 16
+#define ANEMO2 17
+#define ANEMO3 18
 
 const float JUMLAH_CELAH = 18.0;
 const float alpha = 0.15;
@@ -92,69 +88,29 @@ float filtered3 = 0;
 // Nilai angin realtime terakhir (dipakai untuk publish JSON gabungan)
 float anginS1 = 0, anginS2 = 0, anginS3 = 0;
 
-// ================= PIN SENSOR ROTOR (KY-003 HALL EFFECT) =================
-// KY-003 = sensor hall effect digital, output LOW saat magnet lewat di depannya.
-// Pasang 1 (atau lebih) magnet kecil di poros/rotor turbin, sensor menghadap
-// lintasan magnet tsb. Modul biasanya sudah ada pull-up onboard, tapi
-// INPUT_PULLUP tetap dipasang di setup() sebagai jaga-jaga.
-#define ROTOR_PIN 34
-
-// Jumlah magnet yang dipasang di rotor. WAJIB DISESUAIKAN dengan hardware
-// asli — kalau cuma 1 magnet, tiap 1 putaran rotor = 1 pulsa.
-const float ROTOR_JUMLAH_MAGNET = 1.0;
-
-volatile unsigned long pulseRotor = 0;
-float filteredRotorRPM = 0;
-float rotorRPM = 0; // nilai realtime terakhir (dipakai untuk publish JSON gabungan)
-
 // ================= VARIABEL HISTORI ANGIN (5 MENIT) =================
 float sum1 = 0, sum2 = 0, sum3 = 0;
 float max1 = 0, max2 = 0, max3 = 0;
 int readCountAngin = 0;
 
 // ================= PIN RELAY =================
-#define RELAY_PIN 26
+#define RELAY_PIN 25
 #define RELAY_AKTIF_LOW false   // ubah true kalau modul relay aktif LOW
-
-// ============== LCD ===============
-// ============== LCD (TEMA OUTDOOR / LIGHT MODE) ===============
-#define WARNA_BG       0xEF5D // Abu-abu sangat terang (Light Grey) untuk mengurangi silau
-#define WARNA_KARTU    TFT_WHITE // Background kartu putih bersih
-#define WARNA_TEKS     TFT_BLACK // Teks hitam solid agar sangat jelas di siang hari
-#define WARNA_AKSEN    TFT_BLUE  // Aksen biru tua (lebih kontras dibanding Cyan)
-#define WARNA_HIJAU    0x05E0    // Hijau yang sedikit lebih pekat agar jelas di atas putih
-#define WARNA_MERAH    TFT_RED   // Merah standar tetap terlihat jelas
-#define WARNA_KUNING   0xFC00    // Kuning ke-oranye-an (Kuning biasa tidak akan terlihat di background putih)
-#define WARNA_ABU      0x39E7    // Abu-abu gelap (Dark Grey) untuk teks label sub-judul
-
-int halamanAtas = 0;                 // 0 = Daya, 1 = Angin & Rotor
-const int JUMLAH_HALAMAN_ATAS = 2;
-unsigned long lastGantiHalamanMillis = 0;
-const unsigned long intervalGantiHalaman = 10000; // 5 detik
-
-unsigned long lastTftUpdate = 0;
-const long intervalTft = 2000; // Update layar tiap 2 detik
-
-const int Y_JAM = 10;
-const int Y_LABEL_ANGIN = 36, Y_VAL_ANGIN = 48, Y_VAL_RPM = 66;
-const int Y_LABEL_DAYA = 96,  Y_VAL_IN = 108,  Y_VAL_OUT = 126;
-const int Y_LABEL_BAT = 156,  Y_VAL_BAT = 168;
-const int Y_LABEL_RELAY = 198, Y_VAL_RELAY = 210, Y_VAL_KONEKSI = 232;
 
 // ================= I2C / INA226 =================
 #define I2C_SDA 21
 #define I2C_SCL 22
 
-#define INA_IN_ADDR  0x41   // sensor sisi MASUK (sumber -> baterai)
-#define INA_OUT_ADDR 0x40   // sensor sisi KELUAR (baterai -> beban)
+#define INA_IN_ADDR  0x40   // sensor sisi MASUK (sumber -> baterai)
+#define INA_OUT_ADDR 0x41   // sensor sisi KELUAR (baterai -> beban)
 
-const float INA_SHUNT_OHM  = 0.01;   // ohm, SESUAIKAN dengan modul
+const float INA_SHUNT_OHM  = 0.1;   // ohm, SESUAIKAN dengan modul
 const float INA_MAX_AMPERE = 3.2;   // ampere, SESUAIKAN dengan kebutuhan
 
 // Objek library INA226 (RobTillaart) - kalibrasi tinggal 1 baris, tanpa
 // hitung register/LSB manual.
-INA219 ina219Masuk(INA_IN_ADDR);
-INA219 ina219Keluar(INA_OUT_ADDR);
+INA226 ina226Masuk(INA_IN_ADDR);
+INA226 ina226Keluar(INA_OUT_ADDR);
 
 // Hasil pembacaan terakhir
 float teganganMasuk = 0, arusMasuk = 0, dayaMasuk = 0;
@@ -162,52 +118,11 @@ float teganganKeluar = 0, arusKeluar = 0, dayaKeluar = 0;
 
 // ================= BATERAI =================
 float teganganBaterai = 0;
-float persenBaterai = 0;  // float biar precision interpolasi ga hilang
+int   persenBaterai = 0;
 String statusBaterai = "TIDAK DIKETAHUI";
-bool batteryProtect = false;      // proteksi baterai rendah
-bool overloadProtect = false;     // proteksi overload arus
-
-// ---------------------------------------------------------------------------
-// DUMMY / PERKIRAAN AWAL — WAJIB ganti dengan nilai ASLI dari pengukuran
-// lapangan. Sistem anemo 12V (kurva lead-acid 12V). Kalau baterai lapangan
-// beda (mis. 2x12V seri jadi 24V, atau LiFePO4), sesuaikan SEMUA nilai di
-// bawah: KAPASITAS_AH, BATTERY_CURVE_V/P, CUTOFF/RECOVER, FULL_CHARGE.
-// ---------------------------------------------------------------------------
-// [DUMMY] Kapasitas baterai (Ah) sesuai LABEL baterai lapangan. Ganti!
-const float KAPASITAS_BATERAI_AH = 100.0;   // <-- GANTI SESUAI LABEL BATERAI
-
-// [DUMMY] Tegangan proteksi instan (bukan dari SOC). Histeresis: cutoff = mati,
-// recover = nyala lagi. Nilai standar 12V lead-acid; WAJIB dikalibrasi dari
-// pengujian sag baterai fisik asli di lapangan.
-const float BATTERY_HARD_CUTOFF_V  = 10.50;  // <-- GANTI dari pengukuran
-const float BATTERY_HARD_RECOVER_V = 11.00;  // <-- GANTI dari pengukuran
-
-// SOC Monitoring: Coulomb counting (integrasi arus × waktu), PISAH dari
-// proteksi. Re-sync ke 100% saat pola full-charge (absorption/float).
-// [DUMMY] float voltage 12V lead-acid ~13.8V; cocokkan dengan setting float MPPT.
-const float FULL_CHARGE_VOLTAGE     = 13.80;  // <-- GANTI dari label MPPT
-const float FULL_CHARGE_ARUS_MAX    = 0.5;    // arus masuk mengecil = hampir penuh
-const unsigned long FULL_CHARGE_STABIL_MS = 5UL * 60UL * 1000UL; // stabil 5 menit
-
-float ahTerpakai = -1;          // -1 = belum diinisialisasi dari Preferences/kurva
-unsigned long waktuTerakhirHitungAh = 0;
-unsigned long fullChargeSejakMillis = 0;
-bool sudahFullSyncPeriodeIni = false;
-const unsigned long SIMPAN_AH_INTERVAL_MS = 5UL * 60UL * 1000UL; // simpan ke flash 5 menit
-unsigned long lastSimpanAhMillis = 0;
-
-// Proteksi overload: aktif di atas X ampere, pulih setelah turun di bawah Y ampere (histeresis)
-const float OVERLOAD_PROTECT_AMPERE = 3.0;   // proteksi aktif di atas 3A
-const float OVERLOAD_RECOVER_AMPERE = 2.5;   // pulih setelah turun di bawah 2.5A
-
-// Sentinel flags: cegah MQTT OFF terkirim berulang saat proteksi aktif
-bool batProtectSentRelay = false;
-bool overloadProtectSentRelay = false;
-bool recoverySentRelay = false;  // cegah cekJadwalRelay() berulang saat proteksi pulih
 
 // Kurva tegangan (V) -> persentase (%) untuk baterai lead-acid 12V.
-// Hanya untuk INISIALISASI AWAL SOC + fallback, BUKAN untuk proteksi.
-// GANTI kurva ini jika memakai LiFePO4 / Li-ion / baterai beda voltase.
+// GANTI kurva ini jika memakai LiFePO4 / Li-ion.
 const float BATTERY_CURVE_V[] = {11.31, 11.58, 11.75, 11.90, 12.06, 12.20, 12.32, 12.42, 12.50, 12.70};
 const int   BATTERY_CURVE_P[] = {   0,    10,    20,    30,    40,    50,    60,    70,    80,   100};
 const int   BATTERY_CURVE_N = sizeof(BATTERY_CURVE_P) / sizeof(int);
@@ -330,10 +245,9 @@ unsigned long lastReadMillis = 0;
 unsigned long lastFirebaseMillis = 0;
 unsigned long lastPowerReadMillis = 0;
 unsigned long lastJadwalCekMillis = 0;
-int x = 0;
 const long interval2s   = 2000;            // realtime MQTT (angin + daya)
 const long interval5m   = 5 * 60 * 1000;   // rekap ke Firebase
-const long intervalJadwal = 5 * 1000;      // cek jadwal tiap 5 detik
+const long intervalJadwal = 15 * 1000;     // cek jadwal tiap 15 detik
 
 // ================= NETWORK CLIENT =================
 WiFiClient espClient;
@@ -344,7 +258,6 @@ WiFiClientSecure secureClient;
 void IRAM_ATTR isr1() { pulse1++; }
 void IRAM_ATTR isr2() { pulse2++; }
 void IRAM_ATTR isr3() { pulse3++; }
-void IRAM_ATTR isrRotor() { pulseRotor++; }
 
 // ================= DEKLARASI FUGSI
 void ina226SetupSensor();
@@ -360,14 +273,9 @@ void muatJadwal();
 void mqttCallback(char *topic, byte *payload, unsigned int length);
 void reconnectMQTT();
 float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt);
-float hitungRPM(unsigned long pulsa, float &filteredVal, float dt);
 void pushToFirebase(const char* deviceId, float avgSpeed, float mGust);
 void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu);
 void publishDataGabungan();
-void gambarLayoutStatis();
-void gambarHalamanAtas(int halaman);
-void updateHalamanAtas(int halaman);
-void updateBaterauRelay();
 
 
 // =====================================================================
@@ -388,19 +296,9 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(ANEMO2), isr2, RISING);
   attachInterrupt(digitalPinToInterrupt(ANEMO3), isr3, RISING);
 
-  // ---- Sensor Rotor (KY-003) ----
-  pinMode(ROTOR_PIN, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(ROTOR_PIN), isrRotor, FALLING);
-
   // ---- I2C & INA226 ----
   Wire.begin(I2C_SDA, I2C_SCL);
   ina226SetupSensor();
-
- // ---- Setup LCD TFT ----
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(WARNA_BG);
-  gambarLayoutStatis();
 
   // ---- WiFi (WiFiManager, sama seperti versi ESP8266) ----
   WiFiManager wifiManager;
@@ -448,22 +346,14 @@ void setup() {
 
   // ---- MQTT ----
   // PENTING: default buffer PubSubClient hanya 256 byte. Payload JSON gabungan
-  // kita (angin+daya+baterai+relay+10 jadwal) bisa >1500 byte, sehingga TANPA baris di
+  // kita (angin+daya+baterai+relay) bisa >300 byte, sehingga TANPA baris di
   // bawah ini publish() akan gagal diam-diam (return false) tanpa error jelas.
-  mqtt.setBufferSize(2048);
+  mqtt.setBufferSize(1024);
   mqtt.setServer(MQTT_SERVER, MQTT_PORT);
   mqtt.setCallback(mqttCallback);
 
   // ---- Muat konfigurasi relay tersimpan ----
   muatJadwal();
-
-  // ---- Muat SOC Coulomb counting tersimpan (supaya tidak reset tiap restart) ----
-  preferensi.begin("cfg-baterai", true);
-  if (preferensi.isKey("ahTerpakai")) {
-    ahTerpakai = preferensi.getFloat("ahTerpakai", -1);
-    Serial.printf("SOC Coulomb: dimuat dari flash, ahTerpakai=%.2f\n", ahTerpakai);
-  }
-  preferensi.end();
   // DEBUG SEMENTARA — hapus setelah masalah selesai
   // Serial.println("=== ISI JADWAL SETELAH MUAT DARI NVS ===");
   // for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
@@ -488,16 +378,13 @@ void loop() {
       Serial.println("WiFi terputus, mencoba reconnect...");
       WiFi.reconnect();
     }
-    // JANGAN return di sini — logika sensor/jadwal/proteksi tetap jalan
-    // offline. Hanya MQTT & Firebase yang di-skip.
+    return; // tunggu WiFi nyambung dulu sebelum lanjut ke MQTT/sensor
   }
 
   if (!mqtt.connected()) {
     reconnectMQTT();
   }
-  if (mqtt.connected()) {
-    mqtt.loop();
-  }
+  mqtt.loop();
 
   unsigned long currentMillis = millis();
 
@@ -512,13 +399,11 @@ void loop() {
     unsigned long p1 = pulse1; pulse1 = 0;
     unsigned long p2 = pulse2; pulse2 = 0;
     unsigned long p3 = pulse3; pulse3 = 0;
-    unsigned long pRotor = pulseRotor; pulseRotor = 0;
     interrupts();
 
     float s1 = hitungKecepatan(p1, filtered1, dt);
     float s2 = hitungKecepatan(p2, filtered2, dt);
     float s3 = hitungKecepatan(p3, filtered3, dt);
-    rotorRPM = hitungRPM(pRotor, filteredRotorRPM, dt);
 
     sum1 += s1; sum2 += s2; sum3 += s3;
     readCountAngin++;
@@ -530,57 +415,24 @@ void loop() {
     anginS1 = s1; anginS2 = s2; anginS3 = s3;
 
     Serial.printf("Angin -> S1: %.2f | S2: %.2f | S3: %.2f (m/s)\n", s1, s2, s3);
-    Serial.printf("Rotor -> RPM: %.2f\n", rotorRPM);
 
     // Baca sensor daya + hitung status baterai, lalu publish SEMUA data
     // monitoring (angin, daya, baterai, relay) dalam satu topik JSON.
     bacaSensorDaya();
-
-    // tampilkanLCD();
-
-    // Proteksi baterai rendah / overload → paksa relay OFF (kirim sekali via sentinel)
-    if (batteryProtect && !batProtectSentRelay) {
-      batProtectSentRelay = true;
-      setRelay(false, 3); // mode 3 = BATTERY_PROTECT → history jelas
-    }
-    if (overloadProtect && !overloadProtectSentRelay) {
-      overloadProtectSentRelay = true;
-      setRelay(false, 4); // mode 4 = OVERLOAD → history jelas
-    }
-
-    // Recovery: proteksi baru pulih, AUTO → segera cek jadwal (tanpa nunggu 15 detik)
-    if (!batteryProtect && !overloadProtect && relayMode == 0) {
-      if (!statusRelay && !recoverySentRelay) {
-        recoverySentRelay = true;
-        cekJadwalRelay(); // balik ON sesuai jadwal → history ON
-      }
-    } else {
-      recoverySentRelay = false; // reset pas proteksi aktif lagi
-    }
-
     publishDataGabungan();
 
-    Serial.printf("Masuk  -> V:%.2f I:%.3f P:%.2f | Keluar -> V:%.2f I:%.3f P:%.2f | Baterai: %.2fV (%.1f%%, %s)\n",
+    Serial.printf("Masuk  -> V:%.2f I:%.3f P:%.2f | Keluar -> V:%.2f I:%.3f P:%.2f | Baterai: %.2fV (%d%%, %s)\n",
                   teganganMasuk, arusMasuk, dayaMasuk,
                   teganganKeluar, arusKeluar, dayaKeluar,
                   teganganBaterai, persenBaterai, statusBaterai.c_str());
-
-    Serial.println("=== ISI JADWAL SETELAH MUAT DARI NVS ===");
-    for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
-      Serial.printf("Slot %d: aktif=%d | mulai=%04d-%02d-%02d %02d:%02d | selesai=%04d-%02d-%02d %02d:%02d\n",
-        i, jadwal[i].aktif,
-        jadwal[i].tahunMulai, jadwal[i].bulanMulai, jadwal[i].hariMulai, jadwal[i].jamMulai, jadwal[i].menitMulai,
-        jadwal[i].tahunSelesai, jadwal[i].bulanSelesai, jadwal[i].hariSelesai, jadwal[i].jamSelesai, jadwal[i].menitSelesai);
-    }
   }
 
   // ---------------------------------------------------------
-  // LOGIKA 2: CLEANUP JADWAL KADALUARSA + CEK JADWAL RELAY (setiap 15 detik)
+  // LOGIKA 2: CEK JADWAL RELAY (setiap 15 detik, hanya mode AUTO)
   // ---------------------------------------------------------
   if (currentMillis - lastJadwalCekMillis >= intervalJadwal) {
     lastJadwalCekMillis = currentMillis;
-    hapusJadwalKadaluarsa(); // jalan terlepas dari mode relay
-    cekJadwalRelay();        // hanya jalan kalau mode AUTO
+    cekJadwalRelay();
   }
 
   // ---------------------------------------------------------
@@ -604,80 +456,35 @@ void loop() {
       readCountAngin = 0;
     }
   }
-
-  // ---------------------------------------------------------
-  // LOGIKA 4: UPDATE DATA LCD (tiap 2 detik) + GANTI HALAMAN ATAS (tiap 5 detik)
-  // ---------------------------------------------------------
-  if (currentMillis - lastTftUpdate >= intervalTft) {
-    lastTftUpdate = currentMillis;
-    updateHalamanAtas(halamanAtas);
-    updateBaterauRelay();
-  }
-  if (currentMillis - lastGantiHalamanMillis >= intervalGantiHalaman) {
-    lastGantiHalamanMillis = currentMillis;
-    halamanAtas = (halamanAtas + 1) % JUMLAH_HALAMAN_ATAS;
-    gambarHalamanAtas(halamanAtas);   // gambar ulang judul & label halaman baru
-    updateHalamanAtas(halamanAtas);   // langsung isi datanya, jangan nunggu 2 detik
-  }
-
- 
 }
 
 // =====================================================================
-// ============================ FUNGSI INA219 =========================
+// ============================ FUNGSI INA226 =========================
 // =====================================================================
 // Inisialisasi & kalibrasi kedua sensor - cukup 1 baris per sensor,
 // tidak perlu hitung register/LSB manual lagi.
 void ina226SetupSensor() {
-  if (!ina219Masuk.begin()) {
-    Serial.println("ERROR: INA219 MASUK/MPPT (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
-  }else{
-    ina219Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
-    ina219Masuk.setBusADC(14);
-    ina219Masuk.setShuntADC(14);
-    Serial.println("INA MASUK BERHASIL CONNECT\n");
+  if (!ina226Masuk.begin()) {
+    Serial.println("ERROR: INA226 MASUK (0x40) tidak terdeteksi! Cek wiring/alamat I2C.");
   }
+  ina226Masuk.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
 
-  if (!ina219Keluar.begin()) {
-    Serial.println("ERROR: INA219 KELUAR/BEBAN (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
-  }else{
-    ina219Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
-    ina219Keluar.setBusADC(14);
-    ina219Keluar.setShuntADC(14);
-    Serial.println("INA KELUAR BERHASIL CONNECT\n");
+  if (!ina226Keluar.begin()) {
+    Serial.println("ERROR: INA226 KELUAR (0x41) tidak terdeteksi! Cek wiring/alamat I2C.");
   }
+  ina226Keluar.setMaxCurrentShunt(INA_MAX_AMPERE, INA_SHUNT_OHM);
 }
 
 void bacaSensorDaya() {
+  teganganMasuk = 11.50;//ina226Masuk.getBusVoltage();   // Volt
+  arusMasuk     = 2.5;//ina226Masuk.getCurrent();      // Ampere
+  dayaMasuk     = 3.6;//ina226Masuk.getPower();        // Watt
 
-  // if (x >= 50 && x <=100) {
-  //   teganganKeluar = 12.5;
-  //   arusKeluar     = 3.1;//ina219Keluar.getCurrent();
-  // }else{
-  //   teganganKeluar = 12.5;//ina219Keluar.getBusVoltage();
-  //   arusKeluar     = 2.1;//ina219Keluar.getCurrent();
-  // }
-
-  // if (x > 100) x = 0; // loop simulasi, reset biar ga overflow
-  // x++;
-  teganganMasuk = ina219Masuk.getBusVoltage();   // Volt
-  arusMasuk     = ina219Masuk.getCurrent();      // Ampere
-  dayaMasuk     = ina219Masuk.getPower();        // Watt
-
-  
-  teganganKeluar = 11.5;//ina219Keluar.getBusVoltage(); 
-  arusKeluar     = 2.5;//ina219Keluar.getCurrent();
-  dayaKeluar     = ina219Keluar.getPower();
+  teganganKeluar = 12.50;//ina226Keluar.getBusVoltage();
+  arusKeluar     = 2.31;//ina226Keluar.getCurrent();
+  dayaKeluar     = 3.4;//ina226Keluar.getPower();
 
   hitungStatusBaterai();
-
-  // Proteksi overload
-  if (arusKeluar > OVERLOAD_PROTECT_AMPERE) {
-    overloadProtect = true;
-  } else if (arusKeluar < OVERLOAD_RECOVER_AMPERE) {
-    overloadProtect = false;
-    overloadProtectSentRelay = false;
-  }
 }
 
 
@@ -689,97 +496,24 @@ void hitungStatusBaterai() {
   // Ganti ke teganganMasuk jika topologi wiring-mu berbeda.
   teganganBaterai = teganganKeluar;
 
-  cekProteksiBaterai();  // emergency: murni dari tegangan instan, independen dari SOC
-  hitungSOCCoulomb();    // monitoring: SOC via Coulomb counting + auto re-sync
-}
-
-// =====================================================================
-// ==================== PROTEKSI EMERGENCY (independen) ================
-// =====================================================================
-// SENGAJA tidak menyentuh persenBaterai/SOC sama sekali -> proteksi selalu
-// reaktif ke kondisi hardware nyata (tegangan instan), tidak peduli SOC
-// monitoring sedang akurat atau drift. Pakai histeresis (cutoff/recover)
-// biar tidak toggling di ambang batas.
-void cekProteksiBaterai() {
-  if (teganganBaterai <= BATTERY_HARD_CUTOFF_V) {
-    batteryProtect = true;
-  } else if (teganganBaterai >= BATTERY_HARD_RECOVER_V) {
-    batteryProtect = false;
-    batProtectSentRelay = false;
-  }
-  // else: di zona hysteresis (antara cutoff & recover), pertahankan status berjalan
-}
-
-// =====================================================================
-// ============ SOC MONITORING: COULOMB COUNTING + AUTO RE-SYNC ========
-// =====================================================================
-// Dipanggil tiap bacaSensorDaya() (~2 detik sekali). Sama sekali tidak
-// dipakai untuk keputusan proteksi -> lihat cekProteksiBaterai() di atas.
-void hitungSOCCoulomb() {
-  unsigned long now = millis();
-
-  // --- Inisialisasi pertama kali (baru boot, belum ada nilai) ---
-  if (ahTerpakai < 0) {
-    // Belum ada histori tersimpan -> tebakan awal dari kurva tegangan,
-    // sekali saja saat ini, supaya tidak mulai dari 0Ah/100% secara sembarangan.
-    int persenAwal;
-    if (teganganBaterai <= BATTERY_CURVE_V[0]) persenAwal = 0;
-    else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) persenAwal = 100;
-    else {
-      persenAwal = 50; // fallback kasar; akan dikoreksi otomatis saat full-charge tercapai
-      for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
-        if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
-          float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
-          persenAwal = (int)(BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]) + 0.5f);
-          break;
-        }
+  if (teganganBaterai <= BATTERY_CURVE_V[0]) {
+    persenBaterai = 0;
+  } else if (teganganBaterai >= BATTERY_CURVE_V[BATTERY_CURVE_N - 1]) {
+    persenBaterai = 100;
+  } else {
+    for (int i = 0; i < BATTERY_CURVE_N - 1; i++) {
+      if (teganganBaterai >= BATTERY_CURVE_V[i] && teganganBaterai <= BATTERY_CURVE_V[i + 1]) {
+        float rasio = (teganganBaterai - BATTERY_CURVE_V[i]) / (BATTERY_CURVE_V[i + 1] - BATTERY_CURVE_V[i]);
+        persenBaterai = BATTERY_CURVE_P[i] + rasio * (BATTERY_CURVE_P[i + 1] - BATTERY_CURVE_P[i]);
+        break;
       }
     }
-    ahTerpakai = KAPASITAS_BATERAI_AH * (100 - persenAwal) / 100.0;
-    waktuTerakhirHitungAh = now;
-    Serial.printf("SOC Coulomb: inisialisasi awal dari tegangan, tebakan %d%%\n", persenAwal);
   }
-
-  // --- Integrasi arus × waktu ---
-  float deltaJam = (now - waktuTerakhirHitungAh) / 3600000.0f;
-  waktuTerakhirHitungAh = now;
-  if (deltaJam > 0 && deltaJam < 1.0f) { // guard: lewati lonjakan aneh (millis() overflow/restart)
-    float arusNet = arusKeluar - arusMasuk; // positif = baterai terkuras
-    ahTerpakai += arusNet * deltaJam;
-    if (ahTerpakai < 0) ahTerpakai = 0;
-    if (ahTerpakai > KAPASITAS_BATERAI_AH) ahTerpakai = KAPASITAS_BATERAI_AH;
-  }
-
-  persenBaterai = (int)(100.0f - (ahTerpakai / KAPASITAS_BATERAI_AH * 100.0f) + 0.5f);
 
   if (persenBaterai >= 90) statusBaterai = "PENUH";
   else if (persenBaterai >= 50) statusBaterai = "BAIK";
   else if (persenBaterai >= 20) statusBaterai = "RENDAH";
   else statusBaterai = "KRITIS";
-
-  // --- Auto re-sync ke 100% saat pola full-charge (absorption/float) terdeteksi ---
-  if (teganganBaterai >= FULL_CHARGE_VOLTAGE && arusMasuk > 0.01f && arusMasuk <= FULL_CHARGE_ARUS_MAX) {
-    if (fullChargeSejakMillis == 0) fullChargeSejakMillis = now;
-    if (!sudahFullSyncPeriodeIni && (now - fullChargeSejakMillis >= FULL_CHARGE_STABIL_MS)) {
-      ahTerpakai = 0;
-      sudahFullSyncPeriodeIni = true;
-      Serial.println("SOC Coulomb: auto re-sync ke 100% (pola full-charge terdeteksi).");
-    }
-  } else {
-    fullChargeSejakMillis = 0;
-  }
-  // Buka lagi kesempatan re-sync berikutnya begitu baterai mulai terpakai lagi
-  if (arusKeluar > 0.1f && persenBaterai < 95) {
-    sudahFullSyncPeriodeIni = false;
-  }
-
-  // --- Simpan ke flash berkala (bukan tiap 2 detik, supaya flash tidak cepat aus) ---
-  if (now - lastSimpanAhMillis >= SIMPAN_AH_INTERVAL_MS) {
-    lastSimpanAhMillis = now;
-    preferensi.begin("cfg-baterai", false);
-    preferensi.putFloat("ahTerpakai", ahTerpakai);
-    preferensi.end();
-  }
 }
 
 // =====================================================================
@@ -831,43 +565,8 @@ bool cekDalamJadwal(int tahunSekarang, int bulanSekarang, int hariSekarang, int 
   return false;
 }
 
-// Hapus jadwal yang sudah melewati waktu selesai (kadaluarsa)
-void hapusJadwalKadaluarsa() {
-  int tahun, bulan, hari, jam, menit;
-  if (!waktuSekarangLengkap(tahun, bulan, hari, jam, menit)) return;
-
-  unsigned long menitSekarang = ((unsigned long)(tahun * 365 + bulan * 30 + hari)) * 1440 + jam * 60 + menit;
-  bool adaPerubahan = false;
-
-  for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
-    if (!jadwal[i].aktif) continue;
-    if (jadwal[i].tahunSelesai == 0) continue; // backward compat: skip slot tanpa tanggal
-
-    unsigned long selesai = ((unsigned long)(jadwal[i].tahunSelesai * 365 + jadwal[i].bulanSelesai * 30 + jadwal[i].hariSelesai)) * 1440
-                           + jadwal[i].jamSelesai * 60 + jadwal[i].menitSelesai;
-
-    // Jika waktu sekarang sudah melewati waktu selesai, hapus jadwal
-    if (menitSekarang > selesai) {
-      Serial.printf("Jadwal slot %d sudah kadaluarsa, dihapus dari NVS.\n", i);
-      jadwal[i].tahunMulai = 0; jadwal[i].bulanMulai = 0; jadwal[i].hariMulai = 0;
-      jadwal[i].jamMulai = 0; jadwal[i].menitMulai = 0;
-      jadwal[i].tahunSelesai = 0; jadwal[i].bulanSelesai = 0; jadwal[i].hariSelesai = 0;
-      jadwal[i].jamSelesai = 0; jadwal[i].menitSelesai = 0;
-      jadwal[i].aktif = false;
-      adaPerubahan = true;
-    }
-  }
-
-  if (adaPerubahan) {
-    simpanJadwal(); // update NVS
-    publishDataGabungan(); // update MQTT agar app tahu jadwal berubah
-    Serial.println("Jadwal relay diperbarui (auto-cleanup jadwal kadaluarsa).");
-  }
-}
-
 void cekJadwalRelay() {
   if (relayMode != 0) return; // hanya berlaku kalau mode AUTO
-  if (batteryProtect || overloadProtect) return; // proteksi aktif, tahan relay OFF
 
   int tahun, bulan, hari, jam, menit;
   if (!waktuSekarangLengkap(tahun, bulan, hari, jam, menit)) {
@@ -939,19 +638,6 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
     DeserializationError err = deserializeJson(doc, pesan);
     if (!err && doc.is<JsonArray>()) {
       JsonArray arr = doc.as<JsonArray>();
-
-      // PENTING: reset SEMUA slot ke kosong/nonaktif dulu sebelum diisi ulang.
-      // Tanpa ini, kalau payload yang dikirim app lebih pendek dari 10 slot,
-      // slot sisanya akan tetap memakai jadwal LAMA (tidak ikut ke-update),
-      // sehingga bisa ada jadwal "hantu" yang tetap aktif tanpa disadari.
-      for (int i = 0; i < JUMLAH_SLOT_JADWAL; i++) {
-        jadwal[i].tahunMulai = 0; jadwal[i].bulanMulai = 0; jadwal[i].hariMulai = 0;
-        jadwal[i].jamMulai = 0; jadwal[i].menitMulai = 0;
-        jadwal[i].tahunSelesai = 0; jadwal[i].bulanSelesai = 0; jadwal[i].hariSelesai = 0;
-        jadwal[i].jamSelesai = 0; jadwal[i].menitSelesai = 0;
-        jadwal[i].aktif = false;
-      }
-
       int idx = 0;
       for (JsonObject obj : arr) {
         if (idx >= JUMLAH_SLOT_JADWAL) break;
@@ -1004,10 +690,6 @@ void reconnectMQTT() {
   if (millis() - lastMqttRetry < 5000) return;
   lastMqttRetry = millis();
 
-  // Jangan coba connect kalau WiFi down — mqtt.connect() blocking &
-  // bisa hang berdetik-detiks, bikin loop macet (serial monitor berhenti).
-  if (WiFi.status() != WL_CONNECTED) return;
-
   Serial.print("Mencoba koneksi MQTT...");
   String clientId = "TURBIN-ESP32-" + WiFi.macAddress();
   clientId.replace(":", "");
@@ -1022,9 +704,7 @@ void reconnectMQTT() {
 
   if (mqtt.connect(clientId.c_str(), NULL, NULL, willTopic, willQos, willRetain, willPayload)) {
     Serial.println("Terhubung!");
-    // Publish "online" (retained) — menimpa retained "offline" lama dari LWT,
-    // supaya dashboard yang subscribe belakangan tidak dapet status stale.
-    // Broker auto-publish "offline" (retained) lagi saat disconnect mendadak.
+    // Publish "online" — broker auto-publish "offline" saat disconnect mendadak
     mqtt.publish(willTopic, "online", true);
     mqtt.subscribe((String(TOPIK_DASAR) + "relay/set").c_str());
     mqtt.subscribe((String(TOPIK_DASAR) + "relay/jadwal/set").c_str());
@@ -1050,24 +730,6 @@ float hitungKecepatan(unsigned long pulsa, float &filteredVal, float dt) {
     filteredVal = 0;
   } else {
     filteredVal = alpha * speedRaw + (1.0 - alpha) * filteredVal;
-  }
-  return filteredVal;
-}
-
-// Hitung RPM rotor dari jumlah pulsa KY-003 dalam rentang waktu dt (detik).
-// Sama seperti hitungKecepatan(): pakai low-pass filter (alpha) biar nilai
-// tidak "lompat-lompat" dan langsung 0 kalau tidak ada pulsa (rotor berhenti).
-float hitungRPM(unsigned long pulsa, float &filteredVal, float dt) {
-  float rpmRaw = 0;
-  if (pulsa > 0 && dt > 0) {
-    float putaran = pulsa / ROTOR_JUMLAH_MAGNET; // jumlah putaran penuh dalam dt
-    rpmRaw = (putaran / dt) * 60.0;
-  }
-
-  if (pulsa == 0) {
-    filteredVal = 0;
-  } else {
-    filteredVal = alpha * rpmRaw + (1.0 - alpha) * filteredVal;
   }
   return filteredVal;
 }
@@ -1107,14 +769,8 @@ void kirimHistoryKeFirebase(bool state, uint8_t mode, time_t waktu) {
   http.begin(secureClient, url);
   http.addHeader("Content-Type", "application/json");
 
-  String modeStr;
-  if (mode == 1) modeStr = "MANUAL";
-  else if (mode == 3) modeStr = "BATTERY_PROTECT";
-  else if (mode == 4) modeStr = "OVERLOAD";
-  else modeStr = "AUTO"; // 0 = AUTO, 2 = MANUAL_OFF (tetap dulu)
-
   String payload = "{\"aksi\":\"" + String(state ? "ON" : "OFF") + "\"" +
-                    ",\"mode\":\"" + modeStr + "\"" +
+                    ",\"mode\":\"" + String(mode == 1 ? "MANUAL" : "AUTO") + "\"" +
                     ",\"epoch\":" + String((unsigned long)waktu) +
                     ",\"ts\":{\".sv\":\"timestamp\"}}";
 
@@ -1146,9 +802,6 @@ void publishDataGabungan() {
   angin["s2"] = anginS2;
   angin["s3"] = anginS3;
 
-  JsonObject rotor = doc.createNestedObject("rotor");
-  rotor["rpm"] = rotorRPM;
-
   JsonObject daya = doc.createNestedObject("daya");
   JsonObject masuk = daya.createNestedObject("masuk");
   masuk["v"] = teganganMasuk;
@@ -1163,8 +816,6 @@ void publishDataGabungan() {
   baterai["v"] = teganganBaterai;
   baterai["persen"] = persenBaterai;
   baterai["status"] = statusBaterai;
-  baterai["protect"] = batteryProtect;
-  baterai["overload"] = overloadProtect;
 
   JsonObject relay = doc.createNestedObject("relay");
   relay["status"] = statusRelay ? "ON" : "OFF";
@@ -1198,172 +849,11 @@ void publishDataGabungan() {
     slot["aktif"] = jadwal[i].aktif;
   }
 
-  // buf harus muat 2x doc size — doc 2048, jadwal 10 slot bisa ~1600 chars
-  char buf[2048];
+  char buf[900];
   size_t len = serializeJson(doc, buf, sizeof(buf));
 
   String topik = String(TOPIK_DASAR) + "data";
-  if (len >= sizeof(buf)) {
-    Serial.println("ERROR: JSON payload melebihi buf size, data korup!");
-    return;
-  }
   if (!mqtt.publish(topik.c_str(), (const uint8_t*)buf, len, true)) { // retained
     Serial.println("WARNING: publish turbin/data gagal (cek MQTT buffer size / koneksi).");
   }
-}
-
-// =====================================================================
-// ========================= FUNGSI LAYAR TFT UI =======================
-// =====================================================================
-
-// Dipanggil SEKALI saat boot: Menggambar layout dasar bentuk Kartu (Card)
-void gambarLayoutStatis() {
-  tft.fillScreen(WARNA_BG);
-
-  // --- Gambar Card untuk Baterai & Relay (Zona Bawah - Statis) ---
-  tft.fillRoundRect(5, 150, 310, 85, 8, WARNA_KARTU);
-
-  // Label Judul Zona Bawah
-  tft.setTextFont(2);
-  tft.setTextColor(WARNA_AKSEN, WARNA_KARTU);
-  tft.drawString("STATUS BATERAI", 15, 155, 2);
-  tft.drawString("KONTROL RELAY", 205, 155, 2);
-
-  // Gambar Outline Ikon Baterai (Statis, isinya diupdate nanti)
-  tft.drawRoundRect(15, 180, 60, 30, 4, WARNA_TEKS);
-  tft.fillRoundRect(75, 188, 5, 14, 2, WARNA_TEKS); // Kepala/kutub baterai
-
-  // Panggil gambar card atas pertama kali
-  gambarHalamanAtas(halamanAtas);
-}
-
-// Dipanggil tiap kali halaman ATAS berganti (tiap 5 detik)
-void gambarHalamanAtas(int halaman) {
-  // Bersihkan HANYA zona atas
-  tft.fillRect(0, 0, 320, 145, WARNA_BG); 
-  
-  // Gambar Card untuk zona atas
-  tft.fillRoundRect(5, 5, 310, 140, 8, WARNA_KARTU);
-
-  tft.setTextFont(4);
-  tft.setTextColor(WARNA_AKSEN, WARNA_KARTU);
-
-  if (halaman == 0) {
-    // --- Header Halaman 0: DAYA ---
-    tft.drawCentreString("MONITORING DAYA", 160, 12, 4);
-    tft.drawFastHLine(20, 38, 280, WARNA_AKSEN); // Garis bawah judul
-
-    // Label Kolom Daya
-    tft.setTextFont(2);
-    tft.setTextColor(WARNA_ABU, WARNA_KARTU);
-    tft.drawCentreString("DAYA MASUK (IN)", 85, 45, 2);
-    tft.drawCentreString("DAYA KELUAR (OUT)", 235, 45, 2);
-
-    // Garis pemisah tengah vertikal
-    tft.drawFastVLine(160, 45, 90, WARNA_AKSEN);
-
-  } else {
-    // --- Header Halaman 1: ANGIN ---
-    tft.drawCentreString("ANGIN & ROTOR", 160, 12, 4);
-    tft.drawFastHLine(20, 38, 280, WARNA_AKSEN);
-
-    // Label Kolom Angin
-    tft.setTextFont(2);
-    tft.setTextColor(WARNA_ABU, WARNA_KARTU);
-    tft.drawString("Sensor 1:", 20, 50, 2);
-    tft.drawString("Sensor 2:", 170, 50, 2);
-    tft.drawString("Sensor 3:", 20, 95, 2);
-    tft.drawString("Rotor RPM:", 170, 95, 2);
-  }
-}
-
-// Dipanggil tiap 2 detik: update angka di area atas agar tidak kedip (no flicker)
-void updateHalamanAtas(int halaman) {
-  char buf[32];
-
-  if (halaman == 0) {
-    // ---- DATA DAYA (Kiri = Masuk, Kanan = Keluar) ----
-    tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
-    tft.setTextFont(4);
-
-    // Sisi Masuk
-    snprintf(buf, sizeof(buf), "%5.1f V", teganganMasuk);
-    tft.drawCentreString(buf, 85, 65, 4);
-    snprintf(buf, sizeof(buf), "%5.2f A", arusMasuk);
-    tft.drawCentreString(buf, 85, 90, 4);
-    snprintf(buf, sizeof(buf), "%5.1f W", dayaMasuk);
-    tft.drawCentreString(buf, 85, 115, 4);
-
-    // Sisi Keluar
-    snprintf(buf, sizeof(buf), "%5.1f V", teganganKeluar);
-    tft.drawCentreString(buf, 235, 65, 4);
-    snprintf(buf, sizeof(buf), "%5.2f A", arusKeluar);
-    tft.drawCentreString(buf, 235, 90, 4);
-    snprintf(buf, sizeof(buf), "%5.1f W", dayaKeluar);
-    tft.drawCentreString(buf, 235, 115, 4);
-
-  } else {
-    // ---- DATA ANGIN & ROTOR (4 Kuadran) ----
-    tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
-    tft.setTextFont(4);
-
-    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS1);
-    tft.drawString(buf, 20, 65, 4);
-
-    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS2);
-    tft.drawString(buf, 170, 65, 4);
-
-    snprintf(buf, sizeof(buf), "%4.2f m/s", anginS3);
-    tft.drawString(buf, 20, 110, 4);
-
-    tft.setTextColor(WARNA_KUNING, WARNA_KARTU);
-    snprintf(buf, sizeof(buf), "%4.0f RPM", rotorRPM);
-    tft.drawString(buf, 170, 110, 4);
-  }
-}
-
-// Dipanggil tiap 2 detik: update zona bawah (Baterai & Relay)
-void updateBaterauRelay() {
-  char buf[32];
-
-  uint16_t warnaBat = WARNA_HIJAU;
-  if (persenBaterai <= 20) warnaBat = WARNA_MERAH;
-  else if (persenBaterai <= 50) warnaBat = WARNA_KUNING;
-
-  // --- 1. Indikator Visual Baterai (Isi dalam kotak) ---
-  int fillWidth = (persenBaterai / 100.0) * 56; 
-  if (fillWidth < 0) fillWidth = 0;
-  if (fillWidth > 56) fillWidth = 56;
-  
-  // Gambar isinya
-  tft.fillRoundRect(17, 182, fillWidth, 26, 2, warnaBat);
-  // Hapus sisa area kosong dalam baterai (menghindari tumpukan gambar lama)
-  if (fillWidth < 56) {
-    tft.fillRect(17 + fillWidth, 182, 56 - fillWidth, 26, WARNA_KARTU);
-  }
-
-  // --- 2. Teks Persentase & Tegangan Baterai ---
-  tft.setTextFont(4);
-  tft.setTextColor(warnaBat, WARNA_KARTU);
-  snprintf(buf, sizeof(buf), "%3d%%", (int)persenBaterai);
-  tft.drawString(buf, 85, 185, 4);
-
-  tft.setTextFont(2);
-  tft.setTextColor(WARNA_TEKS, WARNA_KARTU);
-  snprintf(buf, sizeof(buf), "%5.1f V", teganganBaterai);
-  tft.drawString(buf, 140, 185, 2);
-
-  // Status teks baterai (dengan padding spasi agar tulisan lama tertimpa)
-  tft.setTextColor(warnaBat, WARNA_KARTU);
-  snprintf(buf, sizeof(buf), "%-10s", statusBaterai.c_str());
-  tft.drawString(buf, 85, 210, 2);
-
-  // --- 3. Badge Modern Relay ---
-  uint16_t warnaRelay = statusRelay ? WARNA_HIJAU : WARNA_MERAH;
-  const char* teksRelay = statusRelay ? "ON" : "OFF";
-  
-  // Kotak Badge
-  tft.fillRoundRect(205, 175, 95, 45, 8, warnaRelay);
-  tft.setTextColor(TFT_BLACK, warnaRelay); // Teks hitam diatas warna terang
-  tft.drawCentreString(teksRelay, 252, 187, 4);
 }

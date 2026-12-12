@@ -92,7 +92,7 @@ class FirebaseService {
     return ts is int ? ts : (ts as num).toInt();
   }
 
-  /// Pakai converter & key waktu; sort menaik, pakai [limit] terakhir.
+  /// Pakai converter & key waktu; sort descending (terbaru dulu), pakai [limit] terakhir.
   Future<List<T>> _ambilList<T>(String path, T Function(Map) bld,
       DateTime Function(T) waktuKey,
       {int limit = 10}) async {
@@ -104,10 +104,10 @@ class FirebaseService {
           .cast<Map>()
           .map(bld)
           .toList()
-        ..sort((a, b) => waktuKey(a).compareTo(waktuKey(b)));
+        ..sort((a, b) => waktuKey(b).compareTo(waktuKey(a)));
       return items.length <= limit
           ? items
-          : items.reversed.take(limit).toList();
+          : items.take(limit).toList();
     } finally {
       client.close();
     }

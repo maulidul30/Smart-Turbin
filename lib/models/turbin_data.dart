@@ -3,6 +3,8 @@ class TurbinData {
   final DayaInfo dayaMasuk;
   final DayaInfo dayaKeluar;
   final double teganganBaterai;
+  final double arusBaterai;
+  final double dayaBaterai;
   final double persenBaterai;
   final String statusBaterai;
   final bool batteryProtect;
@@ -19,6 +21,8 @@ class TurbinData {
     required this.dayaMasuk,
     required this.dayaKeluar,
     required this.teganganBaterai,
+    this.arusBaterai = 0.0,
+    this.dayaBaterai = 0.0,
     required this.persenBaterai,
     required this.statusBaterai,
     required this.batteryProtect,
@@ -37,6 +41,8 @@ class TurbinData {
       dayaMasuk: DayaInfo(tegangan: 0, arus: 0, daya: 0),
       dayaKeluar: DayaInfo(tegangan: 0, arus: 0, daya: 0),
       teganganBaterai: 0,
+      arusBaterai: 0,
+      dayaBaterai: 0,
       persenBaterai: 0,
       statusBaterai: 'Unknown',
       batteryProtect: false,
@@ -56,6 +62,8 @@ class TurbinData {
       dayaMasuk: DayaInfo.fromJson(json['dayaMasuk'] ?? {}),
       dayaKeluar: DayaInfo.fromJson(json['dayaKeluar'] ?? {}),
       teganganBaterai: (json['teganganBaterai'] ?? 0).toDouble(),
+      arusBaterai: (json['arusBaterai'] ?? 0).toDouble(),
+      dayaBaterai: (json['dayaBaterai'] ?? 0).toDouble(),
       persenBaterai: (json['persenBaterai'] ?? 0).toDouble(),
       statusBaterai: json['statusBaterai'] ?? 'Unknown',
       batteryProtect: json['batteryProtect'] ?? false,
@@ -77,6 +85,8 @@ class TurbinData {
     DayaInfo? dayaMasuk,
     DayaInfo? dayaKeluar,
     double? teganganBaterai,
+    double? arusBaterai,
+    double? dayaBaterai,
     double? persenBaterai,
     String? statusBaterai,
     bool? batteryProtect,
@@ -93,6 +103,8 @@ class TurbinData {
       dayaMasuk: dayaMasuk ?? this.dayaMasuk,
       dayaKeluar: dayaKeluar ?? this.dayaKeluar,
       teganganBaterai: teganganBaterai ?? this.teganganBaterai,
+      arusBaterai: arusBaterai ?? this.arusBaterai,
+      dayaBaterai: dayaBaterai ?? this.dayaBaterai,
       persenBaterai: persenBaterai ?? this.persenBaterai,
       statusBaterai: statusBaterai ?? this.statusBaterai,
       batteryProtect: batteryProtect ?? this.batteryProtect,
@@ -181,6 +193,26 @@ class JadwalSlot {
       return null;
     }
   }
+
+  /// True bila slot sudah lewat waktu SELESAI. Untuk slot harian (HH:MM),
+  /// dibandingkan dengan jam:menit hari ini.
+  bool sudahKadaluarsa([DateTime? sekarang]) {
+    final now = sekarang ?? DateTime.now();
+    if (!aktif) return true;
+    if (punyaTanggal) {
+      final s = waktuSelesai;
+      return s == null || s.isBefore(now);
+    }
+    // Harian: parse HH:MM selesai, bandingkan dengan jam:menit hari ini.
+    try {
+      final parts = selesai.split(':');
+      final selesaiHariIni = DateTime(
+          now.year, now.month, now.day, int.parse(parts[0]), int.parse(parts[1]));
+      return now.isAfter(selesaiHariIni);
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 /// Histori relay dari Firebase
@@ -196,9 +228,12 @@ class RelayHistoryItem {
   });
 
   factory RelayHistoryItem.fromJson(Map<dynamic, dynamic> json) {
-    // Firmware sends: {aksi:"ON/OFF", mode:"MANUAL/AUTO", epoch:<unix>, ts:<firebase_timestamp_ms>}
-    // Gunakan 'ts' (Firebase server timestamp) sebagai waktu utama, fallback ke 'epoch' jika tidak ada
+    // `ts` = Firebase server timestamp (millis). Fallback `epoch` (bila ts
+    // tak ada) ditulis firmware sebagai epoch DETIK -> butuh *1000.
     int timestamp = json['ts'] ?? json['epoch'] ?? 0;
+    if (timestamp > 0 && timestamp < 1000000000000) {
+      timestamp *= 1000;
+    }
     return RelayHistoryItem(
       waktu: DateTime.fromMillisecondsSinceEpoch(timestamp),
       aksi: json['aksi'] ?? 'OFF',

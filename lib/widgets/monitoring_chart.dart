@@ -12,6 +12,8 @@ enum MetrikGrafik {
   arusKeluar('Arus Keluar (Beban)'),
   dayaKeluar('Power Keluar (Beban)'),
   teganganBaterai('Tegangan Baterai'),
+  arusBaterai('Arus Baterai'),
+  dayaBaterai('Power Baterai'),
   anginS1('Angin Sensor 1'),
   anginS2('Angin Sensor 2'),
   anginS3('Angin Sensor 3'),
@@ -60,9 +62,11 @@ class MonitoringChart extends StatelessWidget {
           return 'V';
         case MetrikGrafik.arusMasuk:
         case MetrikGrafik.arusKeluar:
+        case MetrikGrafik.arusBaterai:
           return 'A';
         case MetrikGrafik.dayaMasukM:
         case MetrikGrafik.dayaKeluar:
+        case MetrikGrafik.dayaBaterai:
           return 'W';
         case MetrikGrafik.anginS1:
         case MetrikGrafik.anginS2:
@@ -81,15 +85,18 @@ class MonitoringChart extends StatelessWidget {
           return 1; // XX.X V
         case MetrikGrafik.arusMasuk:
         case MetrikGrafik.arusKeluar:
+        case MetrikGrafik.arusBaterai:
           return 2; // X.XX A
         case MetrikGrafik.dayaMasukM:
         case MetrikGrafik.dayaKeluar:
-        case MetrikGrafik.rotorRpm:
-          return 0; // XXX W / RPM
+        case MetrikGrafik.dayaBaterai:
+          return 0; // XXX W
         case MetrikGrafik.anginS1:
         case MetrikGrafik.anginS2:
         case MetrikGrafik.anginS3:
-          return 1; // X.X m/s
+          return 2; // X.XX m/s
+        case MetrikGrafik.rotorRpm:
+          return 0; // XXX RPM
       }
     }
 

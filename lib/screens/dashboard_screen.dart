@@ -180,6 +180,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return d.dayaKeluar.daya;
       case MetrikGrafik.teganganBaterai:
         return d.teganganBaterai;
+      case MetrikGrafik.arusBaterai:
+        return d.arusBaterai;
+      case MetrikGrafik.dayaBaterai:
+        return d.dayaBaterai;
       case MetrikGrafik.anginS1:
         return d.anginS1;
       case MetrikGrafik.anginS2:
@@ -198,23 +202,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _showBatteryAlert() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _overloadProtect
-              ? 'OVERLOAD! Relay dimatikan otomatis.'
-              : _data.statusBaterai == 'KRITIS'
-                  ? 'BATERAI KRITIS! Relay dimatikan otomatis.'
-                  : 'Baterai rendah. Relay non-aktif sampai baterai pulih.',
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _overloadProtect
+                ? 'OVERLOAD! Relay dimatikan otomatis.'
+                : _data.statusBaterai == 'KRITIS'
+                    ? 'BATERAI KRITIS! Relay dimatikan otomatis.'
+                    : 'Baterai rendah. Relay non-aktif sampai baterai pulih.',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: AppColors.danger,
+          duration: const Duration(seconds: 5),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
         ),
-        backgroundColor: AppColors.danger,
-        duration: const Duration(seconds: 5),
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(16),
-      ),
-    );
+      );
+    });
   }
 
   void _kirimPerintahRelay(String perintah) {
@@ -255,6 +261,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             _buildDashboardTab(),
             HistoryJadwalScreen(
+              deviceId: 'turbin-default',
               online: _espOnline,
               mqttConnected: _mqttConnected,
               isDark: widget.isDark,

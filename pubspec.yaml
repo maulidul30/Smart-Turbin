@@ -24,11 +24,26 @@ dependencies:
 
   # Format tanggal/jam
   intl: ^0.19.0
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  image_path: "logo.png"
+  android:
+    generate: true
+    adaptive:
+      foreground: "logo.png"
+      background: "#2196F3"
+  ios:
+    generate: false
+  windows:
+    generate: true
+    image_path: "logo.png"
 
 flutter:
   uses-material-design: true
